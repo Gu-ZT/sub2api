@@ -4,6 +4,7 @@
 //   - HTTP/HTTPS: 通过 Transport.Proxy 设置
 //   - SOCKS5: 通过 Transport.DialContext 设置（客户端本地解析 DNS）
 //   - SOCKS5H: 通过 Transport.DialContext 设置（代理端远程解析 DNS，推荐）
+//   - SS (Shadowsocks): 通过 Transport.DialContext 设置（代理端远程解析 DNS）
 //
 // 注意：proxyurl.Parse() 会自动将 socks5:// 升级为 socks5h://，
 // 确保 DNS 也由代理端解析，防止 DNS 泄漏。
@@ -45,6 +46,7 @@ var socks5ForwardDialer = &net.Dialer{
 //   - http/https: 设置 transport.Proxy
 //   - socks5: 设置 transport.DialContext（客户端本地解析 DNS）
 //   - socks5h: 设置 transport.DialContext（代理端远程解析 DNS，推荐）
+//   - ss: 设置 transport.DialContext（Shadowsocks 隧道，代理端远程解析 DNS）
 //
 // 参数：
 //   - transport: 需要配置的 http.Transport
@@ -78,6 +80,15 @@ func ConfigureTransportProxy(transport *http.Transport, proxyURL *url.URL) error
 				return dialer.Dial(network, addr)
 			}
 		}
+		return nil
+
+	case "ss":
+		dialContext, err := NewShadowsocksDialContext(proxyURL)
+		if err != nil {
+			return fmt.Errorf("create shadowsocks dialer: %w", err)
+		}
+		transport.Proxy = nil
+		transport.DialContext = dialContext
 		return nil
 
 	default:

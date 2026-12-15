@@ -84,7 +84,8 @@ export default {
         http: 'HTTP',
         https: 'HTTPS',
         socks5: 'SOCKS5',
-        socks5h: 'SOCKS5H (Remote DNS)'
+        socks5h: 'SOCKS5H (Remote DNS)',
+        ss: 'Shadowsocks (SS)'
       },
       columns: {
         name: 'Name',
@@ -148,6 +149,11 @@ export default {
       port: 'Port',
       username: 'Username (Optional)',
       password: 'Password (Optional)',
+      encryptionMethod: 'Encryption Method',
+      encryptionMethodRequired: 'Please select an encryption method',
+      ssPassword: 'Password / Key',
+      ssPasswordPlaceholder: 'Enter password or SS-2022 Base64 PSK',
+      passwordRequired: 'Please enter a password',
       status: 'Status',
       enterProxyName: 'Enter proxy name',
       leaveEmptyToKeep: 'Leave empty to keep current',
@@ -163,9 +169,9 @@ export default {
       batchAdd: 'Quick Add',
       batchInput: 'Proxy List',
       batchInputPlaceholder:
-        "Enter one proxy per line in the following formats:\nsocks5://user:pass{'@'}192.168.1.1:1080\nhttp://192.168.1.1:8080\nhttps://user:pass{'@'}proxy.example.com:443",
+        "Enter one proxy per line in the following formats:\nsocks5://user:pass{'@'}192.168.1.1:1080\nhttp://192.168.1.1:8080\nhttps://user:pass{'@'}proxy.example.com:443\nss://aes-256-gcm:password{'@'}192.168.1.1:8388",
       batchInputHint:
-        "Supports http, https, socks5 protocols. Format: protocol://[user:pass{'@'}]host:port",
+        "Supports http, https, socks5, ss protocols. SS supports plaintext and SIP002/legacy Base64 URIs",
       parsedCount: '{count} valid',
       invalidCount: '{count} invalid',
       duplicateCount: '{count} duplicate',

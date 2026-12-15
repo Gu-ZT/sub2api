@@ -1488,6 +1488,15 @@ func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *u
 			slog.Debug("tls_fingerprint_transport_socks5", "proxy", proxyURL.Host)
 			socks5Dialer := tlsfingerprint.NewSOCKS5ProxyDialer(profile, proxyURL)
 			transport.DialTLSContext = socks5Dialer.DialTLSContext
+		case "ss":
+			// Shadowsocks 代理：先建立 SS 隧道，再在隧道上执行 uTLS 握手
+			slog.Debug("tls_fingerprint_transport_ss", "proxy", proxyURL.Host)
+			ssDialContext, err := proxyutil.NewShadowsocksDialContext(proxyURL)
+			if err != nil {
+				return nil, err
+			}
+			dialer := tlsfingerprint.NewDialer(profile, ssDialContext)
+			transport.DialTLSContext = dialer.DialTLSContext
 		case "https":
 			// The fingerprint dialer emits a plaintext CONNECT preface and cannot
 			// establish TLS to an HTTPS proxy. Keep proxy routing via net/http.

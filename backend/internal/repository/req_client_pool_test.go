@@ -2,8 +2,11 @@ package repository
 
 import (
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -13,6 +16,9 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 	"github.com/imroc/req/v3"
+	"github.com/sagernet/sing-shadowsocks/shadowaead"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 	"github.com/stretchr/testify/require"
 )
 
@@ -148,4 +154,77 @@ func TestGetSharedReqClient_ImpersonateUsesFirefoxFingerprint(t *testing.T) {
 	// chatgpt.com 的 Cloudflare 会质询 req 内置的 Chrome/120 伪装，必须保持 Firefox 指纹。
 	require.Contains(t, client.Headers.Get("User-Agent"), "Firefox/")
 	require.NotContains(t, client.Headers.Get("User-Agent"), "Chrome/")
+}
+
+type reqPoolTestSSHandler struct{}
+
+func (h *reqPoolTestSSHandler) NewConnection(ctx context.Context, conn net.Conn, metadata M.Metadata) error {
+	defer func() { _ = conn.Close() }()
+	target, err := (&net.Dialer{}).DialContext(ctx, "tcp", metadata.Destination.String())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Close() }()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(target, conn)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(conn, target)
+	}()
+	wg.Wait()
+	return nil
+}
+
+func (h *reqPoolTestSSHandler) NewPacketConnection(_ context.Context, conn N.PacketConn, _ M.Metadata) error {
+	_ = conn.Close()
+	return nil
+}
+
+func (h *reqPoolTestSSHandler) NewError(_ context.Context, _ error) {}
+
+func TestGetSharedReqClient_ShadowsocksProxy(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("req-ss-ok:" + r.URL.Path))
+	}))
+	defer backend.Close()
+
+	svc, err := shadowaead.NewService("aes-256-gcm", nil, "req-ss-secret", 500, &reqPoolTestSSHandler{})
+	require.NoError(t, err)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				_ = svc.NewConnection(context.Background(), conn, M.Metadata{Source: M.SocksaddrFromNet(conn.RemoteAddr())})
+			}(c)
+		}
+	}()
+
+	proxyURL := (&url.URL{
+		Scheme: "ss",
+		User:   url.UserPassword("aes-256-gcm", "req-ss-secret"),
+		Host:   ln.Addr().String(),
+	}).String()
+
+	for _, impersonate := range []bool{false, true} {
+		sharedReqClients = sync.Map{}
+		client, err := getSharedReqClient(reqClientOptions{
+			ProxyURL:    proxyURL,
+			Timeout:     5 * time.Second,
+			Impersonate: impersonate,
+		})
+		require.NoError(t, err)
+		resp, err := client.R().Get(backend.URL + "/check")
+		require.NoError(t, err)
+		require.Equal(t, "req-ss-ok:/check", resp.String())
+	}
 }

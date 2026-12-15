@@ -125,7 +125,7 @@
           <template #cell-protocol="{ value }">
             <span
               v-if="value"
-              :class="['badge', value.startsWith('socks5') ? 'badge-primary' : 'badge-gray']"
+              :class="['badge', value.startsWith('socks5') || value === 'ss' ? 'badge-primary' : 'badge-gray']"
             >
               {{ value.toUpperCase() }}
             </span>
@@ -475,33 +475,62 @@
             />
           </div>
         </div>
-        <div>
-          <label class="input-label">{{ t('admin.proxies.username') }}</label>
-          <input
-            v-model="createForm.username"
-            type="text"
-            class="input"
-            :placeholder="t('admin.proxies.optionalAuth')"
-          />
-        </div>
-        <div>
-          <label class="input-label">{{ t('admin.proxies.password') }}</label>
-          <div class="relative">
+        <template v-if="createForm.protocol === 'ss'">
+          <div>
+            <label class="input-label">{{ t('admin.proxies.encryptionMethod') }}</label>
+            <Select v-model="createForm.username" :options="ssCipherSelectOptions" />
+          </div>
+          <div>
+            <label class="input-label">
+              {{ createForm.username === 'none' ? t('admin.proxies.password') : t('admin.proxies.ssPassword') }}
+            </label>
+            <div class="relative">
+              <input
+                v-model="createForm.password"
+                :type="createPasswordVisible ? 'text' : 'password'"
+                :required="createForm.username !== 'none'"
+                class="input pr-10"
+                :placeholder="t('admin.proxies.ssPasswordPlaceholder')"
+              />
+              <button
+                type="button"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                @click="createPasswordVisible = !createPasswordVisible"
+              >
+                <Icon :name="createPasswordVisible ? 'eyeOff' : 'eye'" size="md" />
+              </button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <div>
+            <label class="input-label">{{ t('admin.proxies.username') }}</label>
             <input
-              v-model="createForm.password"
-              :type="createPasswordVisible ? 'text' : 'password'"
-              class="input pr-10"
+              v-model="createForm.username"
+              type="text"
+              class="input"
               :placeholder="t('admin.proxies.optionalAuth')"
             />
-            <button
-              type="button"
-              class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-              @click="createPasswordVisible = !createPasswordVisible"
-            >
-              <Icon :name="createPasswordVisible ? 'eyeOff' : 'eye'" size="md" />
-            </button>
           </div>
-        </div>
+          <div>
+            <label class="input-label">{{ t('admin.proxies.password') }}</label>
+            <div class="relative">
+              <input
+                v-model="createForm.password"
+                :type="createPasswordVisible ? 'text' : 'password'"
+                class="input pr-10"
+                :placeholder="t('admin.proxies.optionalAuth')"
+              />
+              <button
+                type="button"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                @click="createPasswordVisible = !createPasswordVisible"
+              >
+                <Icon :name="createPasswordVisible ? 'eyeOff' : 'eye'" size="md" />
+              </button>
+            </div>
+          </div>
+        </template>
         <div>
           <label class="input-label">{{ t('admin.proxies.expiresAt') }}</label>
           <div class="mb-2 flex flex-wrap gap-2">
@@ -708,29 +737,58 @@
             />
           </div>
         </div>
-        <div>
-          <label class="input-label">{{ t('admin.proxies.username') }}</label>
-          <input v-model="editForm.username" type="text" class="input" />
-        </div>
-        <div>
-          <label class="input-label">{{ t('admin.proxies.password') }}</label>
-          <div class="relative">
-            <input
-              v-model="editForm.password"
-              :type="editPasswordVisible ? 'text' : 'password'"
-              :placeholder="t('admin.proxies.leaveEmptyToKeep')"
-              class="input pr-10"
-              @input="editPasswordDirty = true"
-            />
-            <button
-              type="button"
-              class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-              @click="editPasswordVisible = !editPasswordVisible"
-            >
-              <Icon :name="editPasswordVisible ? 'eyeOff' : 'eye'" size="md" />
-            </button>
+        <template v-if="editForm.protocol === 'ss'">
+          <div>
+            <label class="input-label">{{ t('admin.proxies.encryptionMethod') }}</label>
+            <Select v-model="editForm.username" :options="ssCipherSelectOptions" />
           </div>
-        </div>
+          <div>
+            <label class="input-label">
+              {{ editForm.username === 'none' ? t('admin.proxies.password') : t('admin.proxies.ssPassword') }}
+            </label>
+            <div class="relative">
+              <input
+                v-model="editForm.password"
+                :type="editPasswordVisible ? 'text' : 'password'"
+                :placeholder="t('admin.proxies.leaveEmptyToKeep')"
+                class="input pr-10"
+                @input="editPasswordDirty = true"
+              />
+              <button
+                type="button"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                @click="editPasswordVisible = !editPasswordVisible"
+              >
+                <Icon :name="editPasswordVisible ? 'eyeOff' : 'eye'" size="md" />
+              </button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <div>
+            <label class="input-label">{{ t('admin.proxies.username') }}</label>
+            <input v-model="editForm.username" type="text" class="input" />
+          </div>
+          <div>
+            <label class="input-label">{{ t('admin.proxies.password') }}</label>
+            <div class="relative">
+              <input
+                v-model="editForm.password"
+                :type="editPasswordVisible ? 'text' : 'password'"
+                :placeholder="t('admin.proxies.leaveEmptyToKeep')"
+                class="input pr-10"
+                @input="editPasswordDirty = true"
+              />
+              <button
+                type="button"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                @click="editPasswordVisible = !editPasswordVisible"
+              >
+                <Icon :name="editPasswordVisible ? 'eyeOff' : 'eye'" size="md" />
+              </button>
+            </div>
+          </div>
+        </template>
         <div>
           <label class="input-label">{{ t('admin.proxies.status') }}</label>
           <Select v-model="editForm.status" :options="editStatusOptions" />
@@ -974,7 +1032,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
@@ -998,6 +1056,14 @@ import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatDateTime } from '@/utils/format'
 import { proxyExpiryBadgeClass, proxyExpiryLabelKey } from '@/utils/proxyExpiry'
+import {
+  SHADOWSOCKS_CIPHERS,
+  isSupportedShadowsocksCipher,
+  parseShadowsocksUrl,
+  buildShadowsocksUrl,
+  buildShadowsocksPlainUrl,
+  formatProxyHost
+} from '@/utils/shadowsocksUrl'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -1024,7 +1090,8 @@ const protocolOptions = computed(() => [
   { value: 'http', label: 'HTTP' },
   { value: 'https', label: 'HTTPS' },
   { value: 'socks5', label: 'SOCKS5' },
-  { value: 'socks5h', label: 'SOCKS5H' }
+  { value: 'socks5h', label: 'SOCKS5H' },
+  { value: 'ss', label: 'SS' }
 ])
 
 const statusOptions = computed(() => [
@@ -1039,8 +1106,14 @@ const protocolSelectOptions = computed(() => [
   { value: 'http', label: t('admin.proxies.protocols.http') },
   { value: 'https', label: t('admin.proxies.protocols.https') },
   { value: 'socks5', label: t('admin.proxies.protocols.socks5') },
-  { value: 'socks5h', label: t('admin.proxies.protocols.socks5h') }
+  { value: 'socks5h', label: t('admin.proxies.protocols.socks5h') },
+  { value: 'ss', label: t('admin.proxies.protocols.ss') }
 ])
+
+const ssCipherSelectOptions = SHADOWSOCKS_CIPHERS.map((cipher) => ({
+  value: cipher,
+  label: cipher
+}))
 
 const editStatusOptions = computed(() => [
   { value: 'active', label: t('admin.accounts.status.active') },
@@ -1123,6 +1196,7 @@ const batchParseResult = reactive({
   invalid: 0,
   duplicate: 0,
   proxies: [] as Array<{
+    name?: string
     protocol: ProxyProtocol
     host: string
     port: number
@@ -1157,6 +1231,28 @@ const editForm = reactive({
   backup_proxy_id: null as number | null,
   expiry_warn_days: 7 as number,
 })
+
+watch(
+  () => createForm.protocol,
+  (next, prev) => {
+    if (next === 'ss') {
+      if (!isSupportedShadowsocksCipher(createForm.username)) {
+        createForm.username = 'aes-256-gcm'
+      }
+    } else if (prev === 'ss' && isSupportedShadowsocksCipher(createForm.username)) {
+      createForm.username = ''
+    }
+  }
+)
+
+watch(
+  () => editForm.protocol,
+  (next) => {
+    if (next === 'ss' && !isSupportedShadowsocksCipher(editForm.username)) {
+      editForm.username = 'aes-256-gcm'
+    }
+  }
+)
 
 const allProxiesForBackup = ref<Proxy[]>([])
 const loadBackupProxyOptions = async () => {
@@ -1295,6 +1391,7 @@ const handleDataImported = () => {
 const parseProxyUrl = (
   line: string
 ): {
+  name?: string
   protocol: ProxyProtocol
   host: string
   port: number
@@ -1303,6 +1400,10 @@ const parseProxyUrl = (
 } | null => {
   const trimmed = line.trim()
   if (!trimmed) return null
+
+  if (/^ss:\/\//i.test(trimmed)) {
+    return parseShadowsocksUrl(trimmed)
+  }
 
   // Regex to parse proxy URL (supports http, https, socks5, socks5h).
   // Host alternatives: [bracketed-IPv6] | hostname/IPv4 (colon-free, so the
@@ -1399,6 +1500,16 @@ const handleCreateProxy = async () => {
     appStore.showError(t('admin.proxies.portInvalid'))
     return
   }
+  if (createForm.protocol === 'ss') {
+    if (!isSupportedShadowsocksCipher(createForm.username)) {
+      appStore.showError(t('admin.proxies.encryptionMethodRequired'))
+      return
+    }
+    if (createForm.username.trim().toLowerCase() !== 'none' && !createForm.password.trim()) {
+      appStore.showError(t('admin.proxies.passwordRequired'))
+      return
+    }
+  }
   submitting.value = true
   try {
     await adminAPI.proxies.create({
@@ -1462,6 +1573,19 @@ const handleUpdateProxy = async () => {
   if (editForm.port < 1 || editForm.port > 65535) {
     appStore.showError(t('admin.proxies.portInvalid'))
     return
+  }
+  if (editForm.protocol === 'ss') {
+    if (!isSupportedShadowsocksCipher(editForm.username)) {
+      appStore.showError(t('admin.proxies.encryptionMethodRequired'))
+      return
+    }
+    const isNoneCipher = editForm.username.trim().toLowerCase() === 'none'
+    const clearedPassword = editPasswordDirty.value && !editForm.password.trim()
+    const missingInitialPassword = !editingProxy.value.password && !editForm.password.trim()
+    if (!isNoneCipher && (clearedPassword || missingInitialPassword)) {
+      appStore.showError(t('admin.proxies.passwordRequired'))
+      return
+    }
   }
 
   submitting.value = true
@@ -2044,10 +2168,24 @@ function buildAuthPart(row: any): string {
 }
 
 function buildProxyUrl(row: any): string {
-  return `${row.protocol}://${buildAuthPart(row)}${row.host}:${row.port}`
+  if (row.protocol === 'ss') {
+    return buildShadowsocksUrl(row)
+  }
+  return `${row.protocol}://${buildAuthPart(row)}${formatProxyHost(row.host)}:${row.port}`
 }
 
 function getCopyFormats(row: any) {
+  const hostPort = `${formatProxyHost(row.host)}:${row.port}`
+  if (row.protocol === 'ss') {
+    const sip002Url = buildShadowsocksUrl(row)
+    const plainUrl = buildShadowsocksPlainUrl(row)
+    const formats = [{ label: sip002Url, value: sip002Url }]
+    if (plainUrl !== sip002Url) {
+      formats.push({ label: plainUrl, value: plainUrl })
+    }
+    formats.push({ label: hostPort, value: hostPort })
+    return formats
+  }
   const hasAuth = row.username || row.password
   const fullUrl = buildProxyUrl(row)
   const formats = [
@@ -2057,7 +2195,7 @@ function getCopyFormats(row: any) {
     const withoutProtocol = fullUrl.replace(/^[^:]+:\/\//, '')
     formats.push({ label: withoutProtocol, value: withoutProtocol })
   }
-  formats.push({ label: `${row.host}:${row.port}`, value: `${row.host}:${row.port}` })
+  formats.push({ label: hostPort, value: hostPort })
   return formats
 }
 
