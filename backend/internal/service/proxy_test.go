@@ -54,6 +54,27 @@ func TestProxyURL(t *testing.T) {
 			},
 			want: "http://first%20last%40corp:p%40%20ss%3A%23word@proxy.example.com:3128",
 		},
+		{
+			name: "shadowsocks with password",
+			proxy: Proxy{
+				Protocol: "ss",
+				Host:     "ss.example.com",
+				Port:     8388,
+				Username: "aes-256-gcm",
+				Password: "p@ss+word/=",
+			},
+			want: "ss://aes-256-gcm:p%40ss+word%2F=@ss.example.com:8388",
+		},
+		{
+			name: "shadowsocks none without password",
+			proxy: Proxy{
+				Protocol: "ss",
+				Host:     "ss.example.com",
+				Port:     8388,
+				Username: "none",
+			},
+			want: "ss://none@ss.example.com:8388",
+		},
 	}
 
 	for _, tc := range tests {

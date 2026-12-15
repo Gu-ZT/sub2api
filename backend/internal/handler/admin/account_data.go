@@ -12,6 +12,7 @@ import (
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -665,8 +666,12 @@ func validateDataProxy(item DataProxy) error {
 	if item.Port <= 0 || item.Port > 65535 {
 		return errors.New("proxy port is invalid")
 	}
-	switch item.Protocol {
+	switch strings.ToLower(strings.TrimSpace(item.Protocol)) {
 	case "http", "https", "socks5", "socks5h":
+	case "ss":
+		if _, err := proxyurl.ValidateShadowsocksCredentials(item.Username, item.Password); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("proxy protocol is invalid: %s", item.Protocol)
 	}

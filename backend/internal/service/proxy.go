@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -46,6 +47,9 @@ func (p *Proxy) URL() string {
 	}
 	if p.Username != "" && p.Password != "" {
 		u.User = url.UserPassword(p.Username, p.Password)
+	} else if strings.EqualFold(p.Protocol, "ss") && p.Username != "" {
+		// Shadowsocks "none" 加密方式允许空密码，但仍需保留加密方式作为 userinfo。
+		u.User = url.User(p.Username)
 	}
 	return u.String()
 }

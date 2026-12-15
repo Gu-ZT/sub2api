@@ -9,6 +9,7 @@ package proxyurl
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,7 @@ var allowedSchemes = map[string]bool{
 	"https":   true,
 	"socks5":  true,
 	"socks5h": true,
+	"ss":      true,
 }
 
 // Parse 解析并验证代理 URL。
@@ -31,8 +33,9 @@ var allowedSchemes = map[string]bool{
 //   - TrimSpace 后为空视为直连
 //   - url.Parse 失败返回 error（不含原始 URL，防凭据泄露）
 //   - Host 为空返回 error（用 Redacted() 脱敏）
-//   - Scheme 必须为 http/https/socks5/socks5h
+//   - Scheme 必须为 http/https/socks5/socks5h/ss
 //   - socks5:// 自动升级为 socks5h://（确保 DNS 由代理端解析，防止 DNS 泄漏）
+//   - ss:// 支持明文 method:password@host:port、SIP002 Base64 userinfo 及旧版整段 Base64，规范化为 ss://method:password@host:port
 func Parse(raw string) (trimmed string, parsed *url.URL, err error) {
 	trimmed = strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -51,7 +54,7 @@ func Parse(raw string) (trimmed string, parsed *url.URL, err error) {
 
 	scheme := strings.ToLower(parsed.Scheme)
 	if !allowedSchemes[scheme] {
-		return "", nil, fmt.Errorf("unsupported proxy scheme %q (allowed: http, https, socks5, socks5h)", scheme)
+		return "", nil, fmt.Errorf("unsupported proxy scheme %q (allowed: http, https, socks5, socks5h, ss)", scheme)
 	}
 
 	// 自动升级 socks5 → socks5h，确保 DNS 由代理端解析，防止 DNS 泄漏。
@@ -60,7 +63,94 @@ func Parse(raw string) (trimmed string, parsed *url.URL, err error) {
 	if scheme == "socks5" {
 		parsed.Scheme = "socks5h"
 		trimmed = parsed.String()
+	} else if scheme == "ss" {
+		parsed, err = normalizeShadowsocksURL(parsed)
+		if err != nil {
+			return "", nil, err
+		}
+		trimmed = parsed.String()
 	}
 
 	return trimmed, parsed, nil
+}
+
+func normalizeShadowsocksURL(parsed *url.URL) (*url.URL, error) {
+	if hasShadowsocksPlugin(parsed) {
+		return nil, fmt.Errorf("shadowsocks SIP003 plugin is not supported")
+	}
+
+	// 旧版整段 Base64 格式：ss://<base64(method:password@host:port)>[#remark]
+	// 此时 url.Parse 会把整个 base64 字符串当作 Host，且没有 User 和 Port。
+	if parsed.User == nil && parsed.Port() == "" {
+		decoded, err := decodeShadowsocksBase64(parsed.Host)
+		if err != nil || !strings.Contains(decoded, "@") {
+			return nil, fmt.Errorf("invalid shadowsocks URL: %s", parsed.Redacted())
+		}
+		reparsed, err := url.Parse("ss://" + decoded)
+		if err != nil || reparsed.Host == "" || reparsed.Hostname() == "" {
+			return nil, fmt.Errorf("invalid shadowsocks URL")
+		}
+		if hasShadowsocksPlugin(reparsed) {
+			return nil, fmt.Errorf("shadowsocks SIP003 plugin is not supported")
+		}
+		parsed = reparsed
+	}
+
+	portStr := parsed.Port()
+	if portStr == "" {
+		return nil, fmt.Errorf("shadowsocks proxy URL missing port: %s", parsed.Redacted())
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("invalid shadowsocks proxy port: %s", parsed.Redacted())
+	}
+
+	if parsed.User == nil {
+		return nil, fmt.Errorf("shadowsocks proxy URL missing encryption method: %s", parsed.Redacted())
+	}
+
+	var method, password string
+	username := parsed.User.Username()
+	if pass, hasPass := parsed.User.Password(); hasPass {
+		method = username
+		password = pass
+	} else if strings.EqualFold(strings.TrimSpace(username), "none") {
+		method = username
+		password = ""
+	} else {
+		// SIP002 Base64 userinfo 格式：ss://<base64(method:password)>@host:port
+		decoded, err := decodeShadowsocksBase64(username)
+		if err != nil {
+			return nil, fmt.Errorf("invalid shadowsocks userinfo encoding: %s", parsed.Redacted())
+		}
+		idx := strings.IndexByte(decoded, ':')
+		if idx <= 0 {
+			return nil, fmt.Errorf("invalid shadowsocks userinfo format: %s", parsed.Redacted())
+		}
+		method = decoded[:idx]
+		password = decoded[idx+1:]
+	}
+
+	normalizedMethod, err := ValidateShadowsocksCredentials(method, password)
+	if err != nil {
+		return nil, err
+	}
+
+	normalized := &url.URL{
+		Scheme: "ss",
+		Host:   parsed.Host,
+	}
+	if normalizedMethod == "none" && password == "" {
+		normalized.User = url.User(normalizedMethod)
+	} else {
+		normalized.User = url.UserPassword(normalizedMethod, password)
+	}
+	return normalized, nil
+}
+
+func hasShadowsocksPlugin(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	return u.Query().Get("plugin") != "" || strings.Contains(strings.ToLower(u.RawQuery), "plugin=")
 }

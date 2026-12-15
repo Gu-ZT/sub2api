@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/util/httputil"
 )
 
@@ -72,12 +74,24 @@ func (s *adminServiceImpl) CreateProxy(ctx context.Context, input *CreateProxyIn
 		return nil, infraerrors.BadRequest("PROXY_WARN_DAYS_INVALID", "expiry_warn_days must be >= 0")
 	}
 
+	protocol := strings.ToLower(strings.TrimSpace(input.Protocol))
+	username := input.Username
+	if protocol == "ss" {
+		normalizedMethod, err := proxyurl.ValidateShadowsocksCredentials(input.Username, input.Password)
+		if err != nil {
+			return nil, infraerrors.BadRequest("PROXY_SS_CONFIG_INVALID", err.Error())
+		}
+		username = normalizedMethod
+	} else {
+		protocol = input.Protocol
+	}
+
 	proxy := &Proxy{
 		Name:           input.Name,
-		Protocol:       input.Protocol,
+		Protocol:       protocol,
 		Host:           input.Host,
 		Port:           input.Port,
-		Username:       input.Username,
+		Username:       username,
 		Password:       input.Password,
 		Status:         StatusActive,
 		ExpiresAt:      input.ExpiresAt,
@@ -150,6 +164,14 @@ func (s *adminServiceImpl) UpdateProxy(ctx context.Context, id int64, input *Upd
 	proxy.BackupProxyID = backupID
 	if input.ExpiryWarnDays != nil {
 		proxy.ExpiryWarnDays = *input.ExpiryWarnDays
+	}
+	if strings.EqualFold(proxy.Protocol, "ss") {
+		normalizedMethod, err := proxyurl.ValidateShadowsocksCredentials(proxy.Username, proxy.Password)
+		if err != nil {
+			return nil, infraerrors.BadRequest("PROXY_SS_CONFIG_INVALID", err.Error())
+		}
+		proxy.Protocol = "ss"
+		proxy.Username = normalizedMethod
 	}
 
 	if err := s.proxyRepo.Update(ctx, proxy); err != nil {

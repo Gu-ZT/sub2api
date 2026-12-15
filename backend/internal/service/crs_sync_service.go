@@ -16,6 +16,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
@@ -1238,8 +1239,15 @@ func (s *CRSSyncService) mapOrCreateProxy(ctx context.Context, enabled bool, cac
 	if protocol == "" || host == "" || port <= 0 {
 		return nil, nil
 	}
-	if protocol != "http" && protocol != "https" && protocol != "socks5" {
+	if protocol != "http" && protocol != "https" && protocol != "socks5" && protocol != "ss" {
 		return nil, nil
+	}
+	if protocol == "ss" {
+		normalizedMethod, err := proxyurl.ValidateShadowsocksCredentials(username, password)
+		if err != nil {
+			return nil, nil
+		}
+		username = normalizedMethod
 	}
 
 	// Find existing proxy (active only).

@@ -1,6 +1,7 @@
 package proxyurl
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -212,4 +213,100 @@ func TestParse_无Scheme裸地址(t *testing.T) {
 	if err == nil {
 		t.Fatal("无 scheme 的裸地址应返回错误")
 	}
+}
+
+func TestParse_Shadowsocks(t *testing.T) {
+	t.Run("plaintext SIP002 style", func(t *testing.T) {
+		trimmed, parsed, err := Parse("ss://AES-256-GCM:secret%3Apass@proxy.example.com:8388#my-node")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if parsed.Scheme != "ss" || parsed.Host != "proxy.example.com:8388" {
+			t.Fatalf("unexpected parsed url: %v", parsed)
+		}
+		if parsed.User.Username() != "aes-256-gcm" {
+			t.Fatalf("method not normalized: got %q", parsed.User.Username())
+		}
+		pass, ok := parsed.User.Password()
+		if !ok || pass != "secret:pass" {
+			t.Fatalf("password mismatch: got %q (%v)", pass, ok)
+		}
+		if strings.Contains(trimmed, "#") {
+			t.Fatalf("fragment should be stripped: %q", trimmed)
+		}
+	})
+
+	t.Run("SIP002 base64 userinfo", func(t *testing.T) {
+		userinfo := base64.RawURLEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:p@ss:word"))
+		trimmed, parsed, err := Parse("ss://" + userinfo + "@[2001:db8::1]:8388#node")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if parsed.Hostname() != "2001:db8::1" || parsed.Port() != "8388" {
+			t.Fatalf("unexpected host/port: %q %q", parsed.Hostname(), parsed.Port())
+		}
+		if parsed.User.Username() != "chacha20-ietf-poly1305" {
+			t.Fatalf("unexpected method: %q", parsed.User.Username())
+		}
+		pass, _ := parsed.User.Password()
+		if pass != "p@ss:word" {
+			t.Fatalf("unexpected password: %q", pass)
+		}
+		if !strings.HasPrefix(trimmed, "ss://") {
+			t.Fatalf("unexpected trimmed: %q", trimmed)
+		}
+	})
+
+	t.Run("legacy full base64", func(t *testing.T) {
+		raw := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:legacy-pass@1.2.3.4:8388"))
+		_, parsed, err := Parse("ss://" + raw + "#legacy")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if parsed.Host != "1.2.3.4:8388" || parsed.User.Username() != "aes-128-gcm" {
+			t.Fatalf("unexpected parsed result: %v", parsed)
+		}
+		pass, _ := parsed.User.Password()
+		if pass != "legacy-pass" {
+			t.Fatalf("unexpected password: %q", pass)
+		}
+	})
+
+	t.Run("none method without password", func(t *testing.T) {
+		trimmed, parsed, err := Parse("ss://none@127.0.0.1:8388")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if parsed.User.Username() != "none" || trimmed != "ss://none@127.0.0.1:8388" {
+			t.Fatalf("unexpected result: trimmed=%q parsed=%v", trimmed, parsed)
+		}
+	})
+
+	t.Run("ss-2022 valid single and multi-user PSKs", func(t *testing.T) {
+		psk16 := base64.StdEncoding.EncodeToString(make([]byte, 16))
+		psk32 := base64.StdEncoding.EncodeToString(make([]byte, 32))
+		if _, _, err := Parse("ss://2022-blake3-aes-128-gcm:" + psk16 + "@127.0.0.1:8388"); err != nil {
+			t.Fatalf("expected valid 128-bit SS-2022 key, got: %v", err)
+		}
+		if _, _, err := Parse("ss://2022-blake3-aes-256-gcm:" + psk32 + ":" + psk32 + "@127.0.0.1:8388"); err != nil {
+			t.Fatalf("expected valid multi-user 256-bit SS-2022 key, got: %v", err)
+		}
+	})
+
+	t.Run("rejects plugin, unsupported cipher, bad 2022 key, and redacts password", func(t *testing.T) {
+		if _, _, err := Parse("ss://aes-256-gcm:secret@127.0.0.1:8388/?plugin=obfs-local"); err == nil || !strings.Contains(err.Error(), "plugin") {
+			t.Fatalf("expected plugin error, got: %v", err)
+		}
+		if _, _, err := Parse("ss://aes-256-cfb8:secret@127.0.0.1:8388"); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("expected unsupported cipher error without password leak, got: %v", err)
+		}
+		shortKey := base64.StdEncoding.EncodeToString([]byte("short-secret"))
+		if _, _, err := Parse("ss://2022-blake3-aes-256-gcm:" + shortKey + "@127.0.0.1:8388"); err == nil || strings.Contains(err.Error(), shortKey) {
+			t.Fatalf("expected invalid SS-2022 length error without key leak, got: %v", err)
+		}
+		psk32 := base64.StdEncoding.EncodeToString(make([]byte, 32))
+		if _, _, err := Parse("ss://2022-blake3-chacha20-poly1305:" + psk32 + ":" + psk32 + "@127.0.0.1:8388"); err == nil {
+			t.Fatal("expected multi-user chacha20-poly1305 SS-2022 to be rejected")
+		}
+	})
 }
