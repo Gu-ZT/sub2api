@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 
 	"github.com/imroc/req/v3"
@@ -15,7 +16,7 @@ import (
 
 // reqClientOptions 定义 req 客户端的构建参数
 type reqClientOptions struct {
-	ProxyURL    string        // 代理 URL（支持 http/https/socks5）
+	ProxyURL    string        // 代理 URL（支持 http/https/socks5/socks5h/ss）
 	Timeout     time.Duration // 请求超时时间
 	Impersonate bool          // 是否模拟浏览器指纹（当前为 Firefox，Chrome 伪装会被 chatgpt.com 的 Cloudflare 质询）
 	ForceHTTP2  bool          // 是否强制使用 HTTP/2
@@ -57,12 +58,8 @@ func getSharedReqClient(opts reqClientOptions) (*req.Client, error) {
 		// 在同一出口 IP 下稳定通过，故改用 Firefox 指纹。
 		client = client.ImpersonateFirefox()
 	}
-	trimmed, _, err := proxyurl.Parse(opts.ProxyURL)
-	if err != nil {
+	if err := configureReqClientProxy(client, opts.ProxyURL); err != nil {
 		return nil, err
-	}
-	if trimmed != "" {
-		client.SetProxyURL(trimmed)
 	}
 	client = instrumentReqClient(client)
 
@@ -71,6 +68,27 @@ func getSharedReqClient(opts reqClientOptions) (*req.Client, error) {
 		return c, nil
 	}
 	return client, nil
+}
+
+func configureReqClientProxy(client *req.Client, proxyURL string) error {
+	trimmed, parsed, err := proxyurl.Parse(proxyURL)
+	if err != nil {
+		return err
+	}
+	if parsed == nil {
+		return nil
+	}
+	if strings.EqualFold(parsed.Scheme, "ss") {
+		ssDialContext, err := proxyutil.NewShadowsocksDialContext(parsed)
+		if err != nil {
+			return err
+		}
+		client.SetProxy(nil)
+		client.SetDial(ssDialContext)
+		return nil
+	}
+	client.SetProxyURL(trimmed)
+	return nil
 }
 
 func instrumentReqClient(client *req.Client) *req.Client {
