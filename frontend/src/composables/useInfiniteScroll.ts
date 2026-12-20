@@ -17,6 +17,8 @@ export interface InfiniteScrollTriggerOptions {
   onLoadMore: () => void
 }
 
+const MAX_CONSECUTIVE_AUTO_FILLS = 2
+
 /**
  * Merge an incoming page of rows into an existing list while deduplicating by key.
  * Preserves existing row order and avoids Vue duplicate-key warnings on concurrent inserts.
@@ -78,16 +80,30 @@ export function hasMorePages(
 }
 
 /**
- * Walk up ancestors to find the nearest vertically scrollable element.
+ * Return true only when an element is styled for vertical scrolling AND actually has
+ * vertical overflow (so unbounded `overflow-x: auto` wrappers fall back to window scroll).
+ */
+export function isElementVerticallyScrollable(el: HTMLElement | null): boolean {
+  if (typeof window === 'undefined' || !el || el === document.body || el === document.documentElement) {
+    return false
+  }
+  const style = window.getComputedStyle(el)
+  const overflowY = style.overflowY
+  if (overflowY !== 'auto' && overflowY !== 'scroll' && overflowY !== 'overlay') {
+    return false
+  }
+  return el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1
+}
+
+/**
+ * Walk up ancestors to find the nearest genuinely vertically scrollable element.
  * Returns null if the viewport (window) should be used.
  */
 export function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
   if (typeof window === 'undefined' || !el) return null
   let current: HTMLElement | null = el.parentElement
   while (current && current !== document.body && current !== document.documentElement) {
-    const style = window.getComputedStyle(current)
-    const overflowY = style.overflowY
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+    if (isElementVerticallyScrollable(current)) {
       return current
     }
     current = current.parentElement
@@ -108,60 +124,67 @@ export function useInfiniteScrollTrigger(
 
   let observer: IntersectionObserver | null = null
   let scrollTarget: HTMLElement | Window | null = null
+  let currentRoot: HTMLElement | null | undefined = undefined
+  let currentSentinel: HTMLElement | null = null
+  let observerJustAttached = false
   let rafId: number | null = null
   let lastAutoFillCount = -1
+  let consecutiveAutoFills = 0
 
   const canTrigger = () => options.enabled.value && !options.loading.value
 
-  const isSentinelNearBottom = (sentinel: HTMLElement, root: HTMLElement | null): boolean => {
+  const resolveRoot = (): HTMLElement | null => {
+    const explicit = options.rootRef?.value
+    if (explicit) {
+      return isElementVerticallyScrollable(explicit) ? explicit : findScrollContainer(explicit)
+    }
+    return findScrollContainer(sentinelRef.value)
+  }
+
+  const isSentinelNearRoot = (sentinel: HTMLElement, root: HTMLElement | null): boolean => {
     const sentinelRect = sentinel.getBoundingClientRect()
+    // Hidden elements (e.g. inside v-show="false" tabs) report a zero rect at (0, 0).
+    if (sentinelRect.width === 0 && sentinelRect.height === 0) return false
+
     if (root) {
       const rootRect = root.getBoundingClientRect()
       if (rootRect.height <= 0) return false
-      return sentinelRect.top <= rootRect.bottom + thresholdPx
+      return (
+        sentinelRect.top <= rootRect.bottom + thresholdPx &&
+        sentinelRect.bottom >= rootRect.top - thresholdPx
+      )
     }
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0
     if (viewportHeight <= 0) return false
-    return sentinelRect.top <= viewportHeight + thresholdPx
-  }
-
-  const isScrollContainerNearBottom = (root: HTMLElement | null): boolean => {
-    if (root) {
-      if (root.clientHeight <= 0) return false
-      return root.scrollHeight - root.scrollTop - root.clientHeight <= thresholdPx
-    }
-    const doc = document.documentElement
-    const scrollTop = window.scrollY || doc.scrollTop || 0
-    const viewportHeight = window.innerHeight || doc.clientHeight || 0
-    if (viewportHeight <= 0) return false
-    return doc.scrollHeight - scrollTop - viewportHeight <= thresholdPx
+    return sentinelRect.top <= viewportHeight + thresholdPx && sentinelRect.bottom >= -thresholdPx
   }
 
   const maybeLoadMore = (fromAutoFill = false) => {
     if (!canTrigger()) return
     const sentinel = sentinelRef.value
-    const root = resolveRoot()
     if (!sentinel) return
 
-    const near = isSentinelNearBottom(sentinel, root) || isScrollContainerNearBottom(root)
-    if (!near) return
+    const root = resolveRoot()
+    if (!isSentinelNearRoot(sentinel, root)) return
 
     if (fromAutoFill) {
-      // Prevent repeated auto-fill requests if a response didn't grow the list.
-      if (options.loadedCount.value === lastAutoFillCount) return
+      // Prevent repeated auto-fill requests if a response didn't grow the list
+      // or if a tall viewport keeps the sentinel visible across consecutive pages.
+      if (
+        options.loadedCount.value === lastAutoFillCount ||
+        consecutiveAutoFills >= MAX_CONSECUTIVE_AUTO_FILLS
+      ) {
+        return
+      }
       lastAutoFillCount = options.loadedCount.value
+      consecutiveAutoFills += 1
     }
     options.onLoadMore()
   }
 
-  const resolveRoot = (): HTMLElement | null => {
-    if (options.rootRef && options.rootRef.value !== undefined) {
-      return options.rootRef.value
-    }
-    return findScrollContainer(sentinelRef.value)
-  }
-
   const onScroll = () => {
+    consecutiveAutoFills = 0
+    lastAutoFillCount = -1
     if (rafId !== null) return
     rafId = window.requestAnimationFrame(() => {
       rafId = null
@@ -182,21 +205,36 @@ export function useInfiniteScrollTrigger(
       window.cancelAnimationFrame(rafId)
       rafId = null
     }
+    currentRoot = undefined
+    currentSentinel = null
+    observerJustAttached = false
   }
 
   const attach = () => {
-    detach()
     if (typeof window === 'undefined') return
     const sentinel = sentinelRef.value
-    if (!sentinel) return
+    if (!sentinel) {
+      detach()
+      return
+    }
 
     const root = resolveRoot()
+    if (sentinel === currentSentinel && root === currentRoot && scrollTarget !== null) {
+      return
+    }
+
+    detach()
+    currentSentinel = sentinel
+    currentRoot = root
+    observerJustAttached = true
 
     if (typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(
         (entries) => {
+          const isInitial = observerJustAttached
+          observerJustAttached = false
           if (entries.some((entry) => entry.isIntersecting)) {
-            maybeLoadMore(false)
+            maybeLoadMore(isInitial)
           }
         },
         { root, rootMargin, threshold: 0 }
@@ -223,13 +261,12 @@ export function useInfiniteScrollTrigger(
       if (count < prevCount || count === 0) {
         // List was reset (filter/search/sort change): allow auto-fill again.
         lastAutoFillCount = -1
+        consecutiveAutoFills = 0
       }
       if (!isEnabled || isLoading) return
       await nextTick()
       attach()
-      if (wasLoading && !isLoading) {
-        maybeLoadMore(true)
-      } else if (count > prevCount) {
+      if ((wasLoading && !isLoading) || count > prevCount) {
         maybeLoadMore(true)
       }
     },
