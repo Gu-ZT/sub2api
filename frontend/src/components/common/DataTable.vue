@@ -94,7 +94,6 @@
         :has-more="hasMore"
         :loaded-count="data?.length ?? 0"
         :total="total"
-        :scroll-root="null"
         @load-more="emit('loadMore')"
       />
     </template>
@@ -290,6 +289,7 @@ import { useI18n } from 'vue-i18n'
 import type { Column } from './types'
 import Icon from '@/components/icons/Icon.vue'
 import InfiniteScrollFooter from './InfiniteScrollFooter.vue'
+import { isElementVerticallyScrollable } from '@/composables/useInfiniteScroll'
 
 const { t } = useI18n()
 
@@ -309,6 +309,7 @@ const emit = defineEmits<{
 // 表格容器引用
 const tableWrapperRef = ref<HTMLElement | null>(null)
 const isScrollable = ref(false)
+const isWrapperUnbounded = ref(false)
 const actionsColumnNeedsExpanding = ref(false)
 
 // --- 虚拟滚动「整表空白」根治 ---
@@ -336,6 +337,8 @@ const observeElementRectNonZero = (
 const checkScrollable = () => {
   if (tableWrapperRef.value) {
     isScrollable.value = tableWrapperRef.value.scrollWidth > tableWrapperRef.value.clientWidth
+    isWrapperUnbounded.value =
+      tableWrapperRef.value.clientHeight > 0 && !isElementVerticallyScrollable(tableWrapperRef.value)
   }
 }
 
@@ -790,7 +793,9 @@ const toggleAllVisible = (checked: boolean) => {
 // 是否启用虚拟化:仅桌面端且行数超过阈值时开启。小列表全量渲染,彻底绕开虚拟器的
 // 估算/测量/滚动补偿链路,消除可变行高导致的滚动抖动。
 const shouldVirtualize = computed(() =>
-  isDesktopViewport.value && (sortedData.value?.length ?? 0) > (props.virtualizeThreshold ?? 100)
+  isDesktopViewport.value &&
+  !isWrapperUnbounded.value &&
+  (sortedData.value?.length ?? 0) > (props.virtualizeThreshold ?? 100)
 )
 
 const rowVirtualizer = useVirtualizer(computed(() => ({
