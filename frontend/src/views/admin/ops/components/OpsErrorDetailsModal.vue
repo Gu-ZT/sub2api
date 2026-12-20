@@ -6,6 +6,7 @@ import Select from '@/components/common/Select.vue'
 import OpsErrorLogTable from './OpsErrorLogTable.vue'
 import { opsAPI, type OpsErrorLog } from '@/api/admin/ops'
 import { buildOpsErrorTimeParams } from '../utils/opsErrorParams'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 
 interface Props {
   show: boolean
@@ -28,10 +29,20 @@ const { t } = useI18n()
 
 
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const rows = ref<OpsErrorLog[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(10)
+const pages = ref(0)
+const pageSize = ref(20)
+let fetchSeq = 0
+
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(page.value, pages.value, rows.value.length, total.value)
+)
 
 const q = ref('')
 const statusCode = ref<number | 'other' | null>(null)
@@ -99,13 +110,22 @@ function onSort(nextSortBy: string, nextSortOrder: 'asc' | 'desc') {
   void fetchErrorLogs()
 }
 
-async function fetchErrorLogs() {
+async function fetchErrorLogs(options?: { append?: boolean }) {
   if (!props.show) return
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
 
-  loading.value = true
+  const seq = ++fetchSeq
+  const targetPage = append ? page.value + 1 : 1
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
     const params: Record<string, any> = {
-      page: page.value,
+      page: targetPage,
       page_size: pageSize.value,
       view: viewMode.value,
       sort_by: sortBy.value,
@@ -142,15 +162,39 @@ async function fetchErrorLogs() {
     const res = props.errorType === 'upstream'
       ? await opsAPI.listUpstreamErrors(params)
       : await opsAPI.listRequestErrors(params)
-    rows.value = res.items || []
+    if (seq !== fetchSeq) return
+    const incoming = res.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        rows.value = mergePaginatedItems(rows.value, incoming)
+        page.value = targetPage
+      }
+    } else {
+      rows.value = incoming
+      page.value = targetPage
+    }
     total.value = res.total || 0
+    pages.value = res.pages || 0
   } catch (err) {
+    if (seq !== fetchSeq) return
     console.error('[OpsErrorDetailsModal] Failed to fetch error logs', err)
-    rows.value = []
-    total.value = 0
+    if (!append) {
+      rows.value = []
+      total.value = 0
+      pages.value = 0
+    }
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+function handleLoadMore() {
+  void fetchErrorLogs({ append: true })
 }
 
   function resetFilters() {
@@ -170,7 +214,7 @@ watch(
     if (!open) return
     if (props.resumeState) return
     page.value = 1
-    pageSize.value = 10
+    pageSize.value = 20
     resetFilters()
   }
 )
@@ -180,14 +224,6 @@ watch(
   () => {
     if (!props.show) return
     page.value = 1
-    fetchErrorLogs()
-  }
-)
-
-watch(
-  () => [page.value, pageSize.value] as const,
-  () => {
-    if (!props.show) return
     fetchErrorLogs()
   }
 )
@@ -280,13 +316,13 @@ watch(
             :rows="rows"
             :total="total"
             :loading="loading"
+            :loading-more="loadingMore"
+            :has-more="hasMore"
             :page="page"
             :page-size="pageSize"
             @openErrorDetail="emit('openErrorDetail', $event)"
             @sort="onSort"
-
-            @update:page="page = $event"
-            @update:pageSize="pageSize = $event"
+            @load-more="handleLoadMore"
           />
 
       </div>

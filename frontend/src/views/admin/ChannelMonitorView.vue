@@ -64,7 +64,15 @@
       </template>
 
       <template #table>
-        <DataTable :columns="columns" :data="monitors" :loading="loading">
+        <DataTable
+          :columns="columns"
+          :data="monitors"
+          :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
+          @load-more="handleLoadMore"
+        >
           <template #cell-name="{ row, value }">
             <div class="flex items-center gap-1.5">
               <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
@@ -122,17 +130,6 @@
           </template>
         </DataTable>
       </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="onPageChange"
-          @update:pageSize="onPageSizeChange"
-        />
-      </template>
       </TablePageLayout>
     </div>
 
@@ -184,7 +181,6 @@ import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
@@ -197,6 +193,7 @@ import MonitorRunResultDialog from '@/components/admin/monitor/MonitorRunResultD
 import MonitorPrimaryModelCell from '@/components/admin/monitor/MonitorPrimaryModelCell.vue'
 import MonitorActionsCell from '@/components/admin/monitor/MonitorActionsCell.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorSettingsPanel from '@/features/channel-monitor-v2/MonitorSettingsPanel.vue'
 import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
@@ -216,11 +213,17 @@ const {
 
 const monitors = ref<ChannelMonitor[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const runningId = ref<number | null>(null)
 const searchQuery = ref('')
 const providerFilter = ref<Provider | ''>('')
 const enabledFilter = ref<'' | 'true' | 'false'>('')
 const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, 0, monitors.value.length, pagination.total)
+)
 
 const showDialog = ref(false)
 const showTemplateManager = ref(false)
@@ -249,14 +252,23 @@ const deleteConfirmMessage = computed(() => {
   return t('admin.channelMonitor.deleteConfirm', { name })
 })
 
-async function reload() {
-  if (abortController) abortController.abort()
+async function reload(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    if (abortController) abortController.abort()
+    pagination.page = 1
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
+  }
   const ctrl = new AbortController()
   abortController = ctrl
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : 1
+  if (append) loadingMore.value = true
+  else loading.value = true
   try {
     const params: ListParams = {
-      page: pagination.page,
+      page: targetPage,
       page_size: pagination.page_size,
     }
     if (providerFilter.value) params.provider = providerFilter.value
@@ -266,7 +278,15 @@ async function reload() {
 
     const res = await adminAPI.channelMonitor.list(params, { signal: ctrl.signal })
     if (ctrl.signal.aborted || abortController !== ctrl) return
-    monitors.value = res.items || []
+    const incoming = res.items || []
+    if (append) {
+      monitors.value = mergePaginatedItems(monitors.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      monitors.value = incoming
+      pagination.page = 1
+    }
     pagination.total = res.total
   } catch (err: unknown) {
     const e = err as { name?: string; code?: string }
@@ -275,9 +295,14 @@ async function reload() {
   } finally {
     if (abortController === ctrl) {
       loading.value = false
+      loadingMore.value = false
       abortController = null
     }
   }
+}
+
+function handleLoadMore() {
+  reload({ append: true })
 }
 
 function handleSearch() {
@@ -286,17 +311,6 @@ function handleSearch() {
     pagination.page = 1
     reload()
   }, 300)
-}
-
-function onPageChange(page: number) {
-  pagination.page = page
-  reload()
-}
-
-function onPageSizeChange(size: number) {
-  pagination.page_size = size
-  pagination.page = 1
-  reload()
 }
 
 function openCreateDialog() {

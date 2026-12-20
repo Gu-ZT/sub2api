@@ -94,7 +94,7 @@
           <!-- Right: Actions -->
           <div class="ml-auto flex flex-wrap items-center justify-end gap-3">
             <button
-              @click="loadSubscriptions"
+              @click="loadSubscriptions()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -199,8 +199,12 @@
           :columns="columns"
           :data="subscriptions"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           row-key="id"
           selectable
+          @load-more="handleLoadMore"
           :selected-keys="selectedIds"
           :selection-label="getSubscriptionSelectionLabel"
           :server-side-sort="true"
@@ -463,18 +467,6 @@
             />
           </template>
         </DataTable>
-      </template>
-
-      <!-- Pagination -->
-      <template #pagination>
-      <Pagination
-        v-if="pagination.total > 0"
-        :page="pagination.page"
-        :total="pagination.total"
-        :page-size="pagination.page_size"
-        @update:page="handlePageChange"
-        @update:pageSize="handlePageSizeChange"
-      />
       </template>
     </TablePageLayout>
 
@@ -852,10 +844,10 @@ import BulkSubscriptionActionDialog from '@/components/admin/subscription/BulkSu
 import type { Column } from '@/components/common/types'
 import { formatDateTimeToMinute } from '@/utils/format'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -1010,6 +1002,8 @@ const statusOptions = computed(() => [
 const subscriptions = ref<UserSubscription[]>([])
 const groups = ref<Group[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 let abortController: AbortController | null = null
 
 const { selectedIds, selectedCount, setSelectedIds, clear: clearSelection, removeMany: removeSelectedIds } =
@@ -1080,6 +1074,10 @@ const pagination = reactive({
   total: 0,
   pages: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, pagination.pages, subscriptions.value.length, pagination.total)
+)
 
 const showAssignModal = ref(false)
 const showExtendModal = ref(false)
@@ -1134,18 +1132,26 @@ const applyFilters = () => {
   loadSubscriptions()
 }
 
-const loadSubscriptions = async () => {
-  if (abortController) {
-    abortController.abort()
+const loadSubscriptions = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    if (abortController) {
+      abortController.abort()
+    }
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
   }
   const requestController = new AbortController()
   abortController = requestController
   const { signal } = requestController
+  const targetPage = append ? pagination.page + 1 : pagination.page
 
-  loading.value = true
+  if (append) loadingMore.value = true
+  else loading.value = true
   try {
     const response = await adminAPI.subscriptions.list(
-      pagination.page,
+      targetPage,
       pagination.page_size,
       {
         status: (filters.status as any) || undefined,
@@ -1160,9 +1166,16 @@ const loadSubscriptions = async () => {
       }
     )
     if (signal.aborted || abortController !== requestController) return
-    subscriptions.value = response.items
-    const visibleIds = new Set(response.items.map((subscription) => subscription.id))
-    setSelectedIds(selectedIds.value.filter((id) => visibleIds.has(id)))
+    const incoming = response.items || []
+    if (append) {
+      subscriptions.value = mergePaginatedItems(subscriptions.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      subscriptions.value = incoming
+      const visibleIds = new Set(incoming.map((subscription) => subscription.id))
+      setSelectedIds(selectedIds.value.filter((id) => visibleIds.has(id)))
+    }
     pagination.total = response.total
     pagination.pages = response.pages
   } catch (error: any) {
@@ -1174,9 +1187,14 @@ const loadSubscriptions = async () => {
   } finally {
     if (abortController === requestController) {
       loading.value = false
+      loadingMore.value = false
       abortController = null
     }
   }
+}
+
+const handleLoadMore = () => {
+  loadSubscriptions({ append: true })
 }
 
 const loadGroups = async () => {
@@ -1301,19 +1319,6 @@ const resetAssignUsers = () => {
   clearUserSelection()
   assignUsers.value = []
   batchAssignResult.value = null
-}
-
-const handlePageChange = (page: number) => {
-  clearSelection()
-  pagination.page = page
-  loadSubscriptions()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  clearSelection()
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadSubscriptions()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {

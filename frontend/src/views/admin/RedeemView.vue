@@ -17,19 +17,19 @@
             v-model="filters.type"
             :options="filterTypeOptions"
             class="w-36"
-            @change="loadCodes"
+            @change="loadCodes()"
           />
           <Select
             v-model="filters.status"
             :options="filterStatusOptions"
             class="w-36"
-            @change="loadCodes"
+            @change="loadCodes()"
           />
 
           <!-- Right: Action buttons -->
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
             <button
-              @click="loadCodes"
+              @click="loadCodes()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -60,10 +60,14 @@
           :columns="columns"
           :data="codes"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="id"
           default-sort-order="desc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #header-select>
             <input
@@ -229,15 +233,6 @@
             </button>
           </div>
         </div>
-
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
 
         <!-- Batch Actions -->
         <div v-if="filters.status === 'unused'" class="flex justify-end">
@@ -617,6 +612,7 @@ import { useAppStore } from '@/stores/app'
 import { useClipboard } from '@/composables/useClipboard'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { adminAPI } from '@/api/admin'
 import {
   formatDateTime,
@@ -635,7 +631,6 @@ import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
@@ -774,6 +769,8 @@ const batchExpiryModeOptions = computed(() => [
 
 const codes = ref<RedeemCode[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const generating = ref(false)
 const batchUpdating = ref(false)
 const searchQuery = ref('')
@@ -787,6 +784,10 @@ const pagination = reactive({
   total: 0,
   pages: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, pagination.pages, codes.value.length, pagination.total)
+)
 const sortState = reactive({
   sort_by: 'id',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -865,16 +866,24 @@ const buildRedeemQueryFilters = () => ({
   sort_order: sortState.sort_order
 })
 
-const loadCodes = async () => {
-  if (abortController) {
-    abortController.abort()
+const loadCodes = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    if (abortController) {
+      abortController.abort()
+    }
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
   }
   const currentController = new AbortController()
   abortController = currentController
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : pagination.page
+  if (append) loadingMore.value = true
+  else loading.value = true
   try {
     const response = await adminAPI.redeem.list(
-      pagination.page,
+      targetPage,
       pagination.page_size,
       buildRedeemQueryFilters(),
       {
@@ -884,7 +893,14 @@ const loadCodes = async () => {
     if (currentController.signal.aborted) {
       return
     }
-    codes.value = response.items
+    const incoming = response.items || []
+    if (append) {
+      codes.value = mergePaginatedItems(codes.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      codes.value = incoming
+    }
     pagination.total = response.total
     pagination.pages = response.pages
   } catch (error: any) {
@@ -900,9 +916,14 @@ const loadCodes = async () => {
   } finally {
     if (abortController === currentController && !currentController.signal.aborted) {
       loading.value = false
+      loadingMore.value = false
       abortController = null
     }
   }
+}
+
+const handleLoadMore = () => {
+  loadCodes({ append: true })
 }
 
 let searchTimeout: ReturnType<typeof setTimeout>
@@ -912,17 +933,6 @@ const handleSearch = () => {
     pagination.page = 1
     loadCodes()
   }, 300)
-}
-
-const handlePageChange = (page: number) => {
-  pagination.page = page
-  loadCodes()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadCodes()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {

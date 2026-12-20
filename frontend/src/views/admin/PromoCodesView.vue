@@ -17,13 +17,13 @@
             v-model="filters.status"
             :options="filterStatusOptions"
             class="w-36"
-            @change="loadCodes"
+            @change="loadCodes()"
           />
 
           <!-- Right: Action buttons -->
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
             <button
-              @click="loadCodes"
+              @click="loadCodes()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -43,10 +43,14 @@
           :columns="columns"
           :data="codes"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="created_at"
           default-sort-order="desc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #cell-code="{ value }">
             <div class="flex items-center space-x-2">
@@ -142,17 +146,6 @@
             </div>
           </template>
         </DataTable>
-      </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
       </template>
     </TablePageLayout>
 
@@ -351,16 +344,14 @@
             </span>
           </div>
         </div>
-        <!-- Usages Pagination -->
-        <div v-if="usagesTotal > usagesPageSize" class="mt-4">
-          <Pagination
-            :page="usagesPage"
-            :total="usagesTotal"
-            :page-size="usagesPageSize"
-            @update:page="handleUsagesPageChange"
-            @update:page-size="(size: number) => { usagesPageSize = size; usagesPage = 1; loadUsages() }"
-          />
-        </div>
+        <InfiniteScrollFooter
+          :loading="usagesLoading"
+          :loading-more="usagesLoadingMore"
+          :has-more="usagesHasMore"
+          :loaded-count="usages.length"
+          :total="usagesTotal"
+          @load-more="handleLoadMoreUsages"
+        />
       </div>
       <template #footer>
         <div class="flex justify-end">
@@ -391,6 +382,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime, formatDateTimeLocalInput } from '@/utils/format'
 import type { PromoCode, PromoCodeUsage } from '@/types'
@@ -398,7 +390,7 @@ import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
+import InfiniteScrollFooter from '@/components/common/InfiniteScrollFooter.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -411,6 +403,8 @@ const { copyToClipboard: clipboardCopy } = useClipboard()
 // State
 const codes = ref<PromoCode[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const creating = ref(false)
 const updating = ref(false)
 const searchQuery = ref('')
@@ -425,6 +419,10 @@ const pagination = reactive({
   page_size: getPersistedPageSize(),
   total: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, 0, codes.value.length, pagination.total)
+)
 const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -442,10 +440,16 @@ const deletingCode = ref<PromoCode | null>(null)
 // Usages
 const usages = ref<PromoCodeUsage[]>([])
 const usagesLoading = ref(false)
+const usagesLoadingMore = ref(false)
+const usagesNoMoreFromEmptyBatch = ref(false)
 const currentViewingCode = ref<PromoCode | null>(null)
 const usagesPage = ref(1)
 const usagesPageSize = ref(20)
 const usagesTotal = ref(0)
+const usagesHasMore = computed(() =>
+  !usagesNoMoreFromEmptyBatch.value
+  && hasMorePages(usagesPage.value, 0, usages.value.length, usagesTotal.value)
+)
 
 // Forms
 const createForm = reactive({
@@ -511,17 +515,25 @@ const getStatusLabel = (status: string, row: PromoCode) => {
 // API calls
 let abortController: AbortController | null = null
 
-const loadCodes = async () => {
-  if (abortController) {
-    abortController.abort()
+const loadCodes = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    if (abortController) {
+      abortController.abort()
+    }
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
   }
   const currentController = new AbortController()
   abortController = currentController
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : pagination.page
+  if (append) loadingMore.value = true
+  else loading.value = true
 
   try {
     const response = await adminAPI.promo.list(
-      pagination.page,
+      targetPage,
       pagination.page_size,
       {
         status: filters.status || undefined,
@@ -533,7 +545,14 @@ const loadCodes = async () => {
     )
     if (currentController.signal.aborted || abortController !== currentController) return
 
-    codes.value = response.items
+    const incoming = response.items || []
+    if (append) {
+      codes.value = mergePaginatedItems(codes.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      codes.value = incoming
+    }
     pagination.total = response.total
   } catch (error: any) {
     if (
@@ -549,9 +568,14 @@ const loadCodes = async () => {
   } finally {
     if (abortController === currentController) {
       loading.value = false
+      loadingMore.value = false
       abortController = null
     }
   }
+}
+
+const handleLoadMore = () => {
+  loadCodes({ append: true })
 }
 
 let searchTimeout: ReturnType<typeof setTimeout>
@@ -561,17 +585,6 @@ const handleSearch = () => {
     pagination.page = 1
     loadCodes()
   }, 300)
-}
-
-const handlePageChange = (page: number) => {
-  pagination.page = page
-  loadCodes()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadCodes()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {
@@ -711,29 +724,45 @@ const handleViewUsages = async (code: PromoCode) => {
   await loadUsages()
 }
 
-const loadUsages = async () => {
+const loadUsages = async (options?: { append?: boolean }) => {
   if (!currentViewingCode.value) return
-  usagesLoading.value = true
-  usages.value = []
+  const append = options?.append === true
+  if (append && (usagesLoading.value || usagesLoadingMore.value || !usagesHasMore.value)) return
+  const targetPage = append ? usagesPage.value + 1 : usagesPage.value
+  if (append) {
+    usagesLoadingMore.value = true
+  } else {
+    usagesLoading.value = true
+    usagesLoadingMore.value = false
+    usagesNoMoreFromEmptyBatch.value = false
+    usages.value = []
+  }
 
   try {
     const response = await adminAPI.promo.getUsages(
       currentViewingCode.value.id,
-      usagesPage.value,
+      targetPage,
       usagesPageSize.value
     )
-    usages.value = response.items
+    const incoming = response.items || []
+    if (append) {
+      usages.value = mergePaginatedItems(usages.value, incoming)
+      usagesPage.value = targetPage
+      if (incoming.length === 0) usagesNoMoreFromEmptyBatch.value = true
+    } else {
+      usages.value = incoming
+    }
     usagesTotal.value = response.total
   } catch (error: any) {
     appStore.showError(error.response?.data?.detail || t('admin.promo.failedToLoadUsages'))
   } finally {
     usagesLoading.value = false
+    usagesLoadingMore.value = false
   }
 }
 
-const handleUsagesPageChange = (page: number) => {
-  usagesPage.value = page
-  loadUsages()
+const handleLoadMoreUsages = () => {
+  loadUsages({ append: true })
 }
 
 onMounted(() => {

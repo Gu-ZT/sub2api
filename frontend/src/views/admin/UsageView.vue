@@ -127,37 +127,37 @@
             flat
             :data="usageLogs"
             :loading="loading"
+            :loading-more="loadingMore"
+            :has-more="hasMore"
+            :total="pagination.total"
             :columns="visibleColumns"
             :server-side-sort="true"
             :default-sort-key="'created_at'"
             :default-sort-order="'desc'"
             @sort="handleSort"
+            @load-more="handleLoadMore"
             @userClick="handleUserClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
-          />
-          <Pagination
-            v-if="pagination.total > 0"
-            :page="pagination.page"
-            :total="pagination.total"
-            :total-is-lower-bound="pagination.totalIsLowerBound"
-            :page-size="pagination.page_size"
-            @update:page="handlePageChange"
-            @update:pageSize="handlePageSizeChange"
           />
         </div>
         <div v-show="activeTab === 'errors'" class="overflow-hidden rounded-b-2xl">
           <OpsErrorLogTable
             flat
-            :rows="errRows" :total="errTotal" :loading="errLoading"
-            :page="errPage" :page-size="errPageSize"
+            :rows="errRows"
+            :total="errTotal"
+            :loading="errLoading"
+            :loading-more="errLoadingMore"
+            :has-more="errHasMore"
+            :page="errPage"
+            :page-size="errPageSize"
             :visible-column-keys="errVisibleColumnKeys"
             user-clickable
             @userClick="handleUserClick"
             @openErrorDetail="openError"
             @sort="onErrSort"
-            @update:page="onErrPage"
-            @update:pageSize="onErrPageSize"
-            @ipGeoBatchFailed="handleIpGeoBatchFailed" />
+            @load-more="handleLoadMoreErrors"
+            @ipGeoBatchFailed="handleIpGeoBatchFailed"
+          />
         </div>
         <!-- 懒挂载：首次切到该 tab 才请求排行数据，之后随筛选自动刷新 -->
         <div v-if="rankingMounted" v-show="activeTab === 'ranking'" class="overflow-hidden rounded-b-2xl">
@@ -199,9 +199,10 @@ import { saveAs } from 'file-saver'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'; import { adminAPI } from '@/api/admin'; import { adminUsageAPI } from '@/api/admin/usage'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { formatReasoningEffort } from '@/utils/format'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
-import AppLayout from '@/components/layout/AppLayout.vue'; import Pagination from '@/components/common/Pagination.vue'; import Select from '@/components/common/Select.vue'; import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import AppLayout from '@/components/layout/AppLayout.vue'; import Select from '@/components/common/Select.vue'; import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'; import UsageExportProgress from '@/components/admin/usage/UsageExportProgress.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
@@ -222,7 +223,7 @@ type DistributionMetric = 'tokens' | 'actual_cost'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
 type ModelDistributionSource = 'requested' | 'upstream' | 'mapping'
 const route = useRoute()
-const usageStats = ref<AdminUsageStatsResponse | null>(null); const usageLogs = ref<AdminUsageLog[]>([]); const loading = ref(false); const exporting = ref(false)
+const usageStats = ref<AdminUsageStatsResponse | null>(null); const usageLogs = ref<AdminUsageLog[]>([]); const loading = ref(false); const loadingMore = ref(false); const noMoreFromEmptyBatch = ref(false); const exporting = ref(false)
 const trendData = ref<TrendDataPoint[]>([]); const requestedModelStats = ref<ModelStat[]>([]); const upstreamModelStats = ref<ModelStat[]>([]); const mappingModelStats = ref<ModelStat[]>([]); const groupStats = ref<GroupStat[]>([]); const chartsLoading = ref(false); const modelStatsLoading = ref(false); const granularity = ref<'day' | 'hour'>('hour')
 const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const modelDistributionSource = ref<ModelDistributionSource>('requested')
@@ -308,7 +309,7 @@ const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
 const defaultRange = getLast24HoursRangeDates()
 const startDate = ref(defaultRange.start); const endDate = ref(defaultRange.end)
 const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, start_date: startDate.value, end_date: endDate.value })
-const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0, totalIsLowerBound: false })
+const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0, pages: 0, totalIsLowerBound: false })
 const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -397,19 +398,59 @@ const buildUsageListParams = (
   }
 }
 
-const loadLogs = async () => {
-  abortController?.abort(); const c = new AbortController(); abortController = c; loading.value = true
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(pagination.page, pagination.pages, usageLogs.value.length, pagination.total)
+)
+
+const loadLogs = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+
+  abortController?.abort()
+  const c = new AbortController()
+  abortController = c
+  const targetPage = append ? pagination.page + 1 : 1
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
     const res = await adminAPI.usage.list(
-      buildUsageListParams(pagination.page, pagination.page_size, false),
+      buildUsageListParams(targetPage, pagination.page_size, false),
       { signal: c.signal }
     )
     if (!c.signal.aborted) {
-      usageLogs.value = res.items
+      const incoming = res.items || []
+      if (append) {
+        if (incoming.length === 0) {
+          noMoreFromEmptyBatch.value = true
+        } else {
+          usageLogs.value = mergePaginatedItems(usageLogs.value, incoming)
+          pagination.page = targetPage
+        }
+      } else {
+        usageLogs.value = incoming
+        pagination.page = targetPage
+      }
       pagination.total = res.total
+      pagination.pages = res.pages
       pagination.totalIsLowerBound = res.total_is_lower_bound === true
     }
-  } catch (error: any) { if(error?.name !== 'AbortError') console.error('Failed to load usage logs:', error) } finally { if(abortController === c) loading.value = false }
+  } catch (error: any) {
+    if (error?.name !== 'AbortError') console.error('Failed to load usage logs:', error)
+  } finally {
+    if (abortController === c) {
+      loading.value = false
+      loadingMore.value = false
+    }
+  }
+}
+const handleLoadMore = () => {
+  void loadLogs({ append: true })
 }
 const loadStats = async (force = false) => {
   const seq = ++statsReqSeq
@@ -561,8 +602,6 @@ const resetFilters = () => {
   granularity.value = getGranularityForRange(startDate.value, endDate.value)
   applyFilters()
 }
-const handlePageChange = (p: number) => { pagination.page = p; loadLogs() }
-const handlePageSizeChange = (s: number) => { pagination.page_size = s; pagination.page = 1; loadLogs() }
 const handleSort = (key: string, order: 'asc' | 'desc') => {
   sortState.sort_by = key
   sortState.sort_order = order
@@ -819,23 +858,43 @@ const switchTab = (tab: DetailTab) => {
 // Error tab state
 const errRows = ref<OpsErrorLog[]>([])
 const errLoading = ref(false)
+const errLoadingMore = ref(false)
+const errNoMoreFromEmptyBatch = ref(false)
 const errPage = ref(1)
 const errPageSize = ref(20)
 const errTotal = ref(0)
+const errPages = ref(0)
 const errSortBy = ref('created_at')
 const errSortOrder = ref<'asc' | 'desc'>('desc')
 const showErrorModal = ref(false)
 const selectedErrorId = ref<number | null>(null)
+let errReqSeq = 0
+
+const errHasMore = computed(
+  () =>
+    !errNoMoreFromEmptyBatch.value &&
+    hasMorePages(errPage.value, errPages.value, errRows.value.length, errTotal.value)
+)
 
 // 注意：'YYYY-MM-DDT00:00:00' 无时区后缀，按本地时区解析后再转 UTC——与页面其它日期处理语义一致，刻意如此，勿改成 'T00:00:00Z'
 const toRFC3339 = (d: string | undefined, endOfDay = false): string | undefined =>
   d ? new Date(d + (endOfDay ? 'T23:59:59.999' : 'T00:00:00')).toISOString() : undefined
 
-const loadAdminErrors = async () => {
-  errLoading.value = true
+const loadAdminErrors = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (errLoading.value || errLoadingMore.value || !errHasMore.value)) return
+
+  const seq = ++errReqSeq
+  const targetPage = append ? errPage.value + 1 : 1
+  if (append) {
+    errLoadingMore.value = true
+  } else {
+    errNoMoreFromEmptyBatch.value = false
+    errLoading.value = true
+  }
   try {
     const resp = await listErrorLogs({
-      page: errPage.value,
+      page: targetPage,
       page_size: errPageSize.value,
       view: 'all',
       start_time: toRFC3339(filters.value.start_date),
@@ -851,14 +910,35 @@ const loadAdminErrors = async () => {
       sort_by: errSortBy.value,
       sort_order: errSortOrder.value,
     })
-    errRows.value = resp.items
+    if (seq !== errReqSeq) return
+    const incoming = resp.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        errNoMoreFromEmptyBatch.value = true
+      } else {
+        errRows.value = mergePaginatedItems(errRows.value, incoming)
+        errPage.value = targetPage
+      }
+    } else {
+      errRows.value = incoming
+      errPage.value = targetPage
+    }
     errTotal.value = resp.total
+    errPages.value = resp.pages || 0
   } catch (error) {
+    if (seq !== errReqSeq) return
     console.error('Failed to load admin errors:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    errLoading.value = false
+    if (seq === errReqSeq) {
+      errLoading.value = false
+      errLoadingMore.value = false
+    }
   }
+}
+
+const handleLoadMoreErrors = () => {
+  void loadAdminErrors({ append: true })
 }
 
 const onErrSort = (sortBy: string, sortOrder: 'asc' | 'desc') => {
@@ -867,8 +947,6 @@ const onErrSort = (sortBy: string, sortOrder: 'asc' | 'desc') => {
   errPage.value = 1
   loadAdminErrors()
 }
-const onErrPage = (p: number) => { errPage.value = p; loadAdminErrors() }
-const onErrPageSize = (s: number) => { errPageSize.value = s; errPage.value = 1; loadAdminErrors() }
 const openError = (id: number) => { selectedErrorId.value = id; showErrorModal.value = true }
 
 const showColumnDropdown = ref(false)

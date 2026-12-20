@@ -129,7 +129,7 @@
             <div class="flex items-center gap-2 md:contents">
               <!-- Refresh Button -->
               <button
-                @click="loadUsers"
+                @click="loadUsers()"
                 :disabled="loading"
                 class="btn btn-secondary px-2 md:px-3"
                 :title="t('common.refresh')"
@@ -278,8 +278,12 @@
           :columns="columns"
           :data="users"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           row-key="id"
           selectable
+          @load-more="handleLoadMore"
           :selected-keys="selectedIds"
           :selection-label="getUserSelectionLabel"
           :actions-count="7"
@@ -659,18 +663,6 @@
           </template>
         </DataTable>
       </template>
-
-      <!-- Pagination -->
-      <template #pagination>
-      <Pagination
-        v-if="pagination.total > 0"
-        :page="pagination.page"
-        :total="pagination.total"
-        :page-size="pagination.page_size"
-        @update:page="handlePageChange"
-        @update:pageSize="handlePageSizeChange"
-      />
-      </template>
     </TablePageLayout>
 
     <!-- Action Menu (Teleported) -->
@@ -796,6 +788,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { formatDateTime } from '@/utils/format'
 import Icon from '@/components/icons/Icon.vue'
@@ -810,7 +803,6 @@ import type { SelectOption } from '@/components/common/Select.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
@@ -1034,6 +1026,8 @@ const columns = computed<Column[]>(() =>
 
 const users = ref<AdminUser[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const searchQuery = ref('')
 const USER_SORT_STORAGE_KEY = 'admin-users-table-sort'
 const loadInitialSortState = (): { sort_by: string; sort_order: 'asc' | 'desc' } => {
@@ -1302,6 +1296,10 @@ const pagination = reactive({
   total: 0,
   pages: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, pagination.pages, users.value.length, pagination.total)
+)
 
 const showCreateModal = ref(false)
 const showEditModal = ref(false)
@@ -1332,7 +1330,8 @@ let secondaryDataSeq = 0
 const loadUsersSecondaryData = async (
   userIds: number[],
   signal?: AbortSignal,
-  expectedSeq?: number
+  expectedSeq?: number,
+  merge = false
 ) => {
   if (userIds.length === 0) return
 
@@ -1345,7 +1344,9 @@ const loadUsersSecondaryData = async (
           const usageResponse = await adminAPI.dashboard.getBatchUsersUsage(userIds)
           if (signal?.aborted) return
           if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
-          usageStats.value = usageResponse.stats
+          usageStats.value = merge
+            ? { ...usageStats.value, ...usageResponse.stats }
+            : usageResponse.stats
         } catch (e) {
           if (signal?.aborted) return
           console.error('Failed to load usage stats:', e)
@@ -1361,7 +1362,9 @@ const loadUsersSecondaryData = async (
           const attrResponse = await adminAPI.userAttributes.getBatchUserAttributes(userIds)
           if (signal?.aborted) return
           if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
-          userAttributeValues.value = attrResponse.attributes
+          userAttributeValues.value = merge
+            ? { ...userAttributeValues.value, ...attrResponse.attributes }
+            : attrResponse.attributes
         } catch (e) {
           if (signal?.aborted) return
           console.error('Failed to load user attribute values:', e)
@@ -1546,12 +1549,20 @@ const handleAttributesModalClose = async () => {
   loadUsers()
 }
 
-const loadUsers = async () => {
-  abortController?.abort()
+const loadUsers = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    abortController?.abort()
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
+  }
   const currentAbortController = new AbortController()
   abortController = currentAbortController
   const { signal } = currentAbortController
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : pagination.page
+  if (append) loadingMore.value = true
+  else loading.value = true
   try {
     // Build attribute filters from active filters
     const attrFilters: Record<number, string> = {}
@@ -1562,7 +1573,7 @@ const loadUsers = async () => {
     }
 
     const response = await adminAPI.users.list(
-      pagination.page,
+      targetPage,
       pagination.page_size,
       {
         role: filters.role as any,
@@ -1581,20 +1592,27 @@ const loadUsers = async () => {
     if (signal.aborted) {
       return
     }
-    users.value = response.items
+    const incoming = response.items || []
+    if (append) {
+      users.value = mergePaginatedItems(users.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      users.value = incoming
+      usageStats.value = {}
+      userAttributeValues.value = {}
+      platformQuotaStats.value = {}
+    }
     pagination.total = response.total
     pagination.pages = response.pages
-    usageStats.value = {}
-    userAttributeValues.value = {}
-    platformQuotaStats.value = {}
 
     // Defer heavy secondary data so table can render first.
-    if (response.items.length > 0) {
-      const userIds = response.items.map((u) => u.id)
-      const seq = ++secondaryDataSeq
+    if (incoming.length > 0) {
+      const userIds = incoming.map((u) => u.id)
+      const seq = append ? secondaryDataSeq : ++secondaryDataSeq
       window.setTimeout(() => {
         if (signal.aborted || seq !== secondaryDataSeq) return
-        void loadUsersSecondaryData(userIds, signal, seq)
+        void loadUsersSecondaryData(userIds, signal, seq, append)
       }, 50)
     }
   } catch (error: any) {
@@ -1608,8 +1626,13 @@ const loadUsers = async () => {
   } finally {
     if (abortController === currentAbortController) {
       loading.value = false
+      loadingMore.value = false
     }
   }
+}
+
+const handleLoadMore = () => {
+  loadUsers({ append: true })
 }
 
 const handleBulkLimitsSuccess = async () => {
@@ -1624,19 +1647,6 @@ const handleSearch = () => {
     pagination.page = 1
     loadUsers()
   }, 300)
-}
-
-const handlePageChange = (page: number) => {
-  // 确保页码在有效范围内
-  const validPage = Math.max(1, Math.min(page, pagination.pages || 1))
-  pagination.page = validPage
-  loadUsers()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadUsers()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {

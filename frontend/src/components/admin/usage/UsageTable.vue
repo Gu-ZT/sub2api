@@ -21,10 +21,14 @@
         :columns="columns"
         :data="data"
         :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :total="total"
         :server-side-sort="serverSideSort"
         :default-sort-key="defaultSortKey"
         :default-sort-order="defaultSortOrder"
         @sort="(key, order) => $emit('sort', key, order)"
+        @load-more="$emit('load-more')"
       >
         <template #cell-user="{ row }">
           <div class="text-sm">
@@ -619,6 +623,9 @@ import type { Column } from '@/components/common/types'
 interface Props {
   data: AdminUsageLog[]
   loading?: boolean
+  loadingMore?: boolean
+  hasMore?: boolean
+  total?: number
   columns: Column[]
   serverSideSort?: boolean
   defaultSortKey?: string
@@ -631,6 +638,9 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
+  loadingMore: false,
+  hasMore: undefined,
+  total: undefined,
   serverSideSort: false,
   defaultSortKey: '',
   defaultSortOrder: 'asc',
@@ -642,6 +652,7 @@ const emit = defineEmits<{
   userClick: [userID: number, email?: string]
   sort: [key: string, order: 'asc' | 'desc']
   ipGeoBatchFailed: []
+  'load-more': []
 }>()
 const { t } = useI18n()
 const appStore = useAppStore()

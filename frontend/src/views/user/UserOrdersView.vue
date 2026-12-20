@@ -4,9 +4,9 @@
       <!-- Filters -->
       <div class="card p-4">
         <div class="flex flex-wrap items-center gap-3">
-          <Select v-model="currentFilter" :options="statusFilters" class="w-36" @change="handlePageChange(1)" />
+          <Select v-model="currentFilter" :options="statusFilters" class="w-36" @change="handleFilterChange" />
           <div class="flex flex-1 items-center justify-end gap-2">
-            <button @click="fetchOrders" :disabled="loading" class="btn btn-secondary" :title="t('common.refresh')">
+            <button @click="fetchOrders()" :disabled="loading" class="btn btn-secondary" :title="t('common.refresh')">
               <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
             </button>
             <button class="btn btn-primary" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
@@ -15,7 +15,14 @@
       </div>
 
       <!-- Table -->
-      <OrderTable :orders="orders" :loading="loading">
+      <OrderTable
+        :orders="orders"
+        :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :total="pagination.total"
+        @load-more="handleLoadMore"
+      >
         <template #actions="{ row }">
           <div class="flex items-center gap-2">
             <button v-if="row.status === 'PENDING'" @click="handleCancel(row.id)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
@@ -29,16 +36,6 @@
           </div>
         </template>
       </OrderTable>
-
-      <!-- Pagination -->
-      <Pagination
-        v-if="pagination.total > 0"
-        :page="pagination.page"
-        :total="pagination.total"
-        :page-size="pagination.page_size"
-        @update:page="handlePageChange"
-        @update:pageSize="handlePageSizeChange"
-      />
     </div>
 
     <!-- Cancel Confirm Dialog -->
@@ -89,17 +86,19 @@ import { paymentAPI } from '@/api/payment'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import type { PaymentOrder } from '@/types/payment'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 
 const { t } = useI18n()
 const router = useRouter()
 const appStore = useAppStore()
 
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const actionLoading = ref(false)
 const orders = ref<PaymentOrder[]>([])
 const refundEligibleProviders = ref<Set<string>>(new Set())
@@ -107,7 +106,13 @@ const currentFilter = ref('')
 const cancelTargetId = ref<number | null>(null)
 const refundTarget = ref<PaymentOrder | null>(null)
 const refundReason = ref('')
-const pagination = reactive({ page: 1, page_size: 20, total: 0 })
+const pagination = reactive({ page: 1, page_size: 20, total: 0, pages: 0 })
+let fetchSeq = 0
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(pagination.page, pagination.pages, orders.value.length, pagination.total)
+)
 
 const statusFilters = computed(() => [
   { value: '', label: t('common.all') },
@@ -117,25 +122,58 @@ const statusFilters = computed(() => [
   { value: 'REFUNDED', label: t('payment.status.refunded') },
 ])
 
-async function fetchOrders() {
-  loading.value = true
+async function fetchOrders(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+
+  const seq = ++fetchSeq
+  const targetPage = append ? pagination.page + 1 : 1
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
     const res = await paymentAPI.getMyOrders({
-      page: pagination.page,
+      page: targetPage,
       page_size: pagination.page_size,
       status: currentFilter.value || undefined,
     })
-    orders.value = res.data.items || []
+    if (seq !== fetchSeq) return
+    const incoming = res.data.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        orders.value = mergePaginatedItems(orders.value, incoming)
+        pagination.page = targetPage
+      }
+    } else {
+      orders.value = incoming
+      pagination.page = targetPage
+    }
     pagination.total = res.data.total || 0
+    pagination.pages = Math.ceil((res.data.total || 0) / pagination.page_size)
   } catch (err: unknown) {
+    if (seq !== fetchSeq) return
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
 }
 
-function handlePageChange(page: number) { pagination.page = page; fetchOrders() }
-function handlePageSizeChange(size: number) { pagination.page_size = size; pagination.page = 1; fetchOrders() }
+function handleFilterChange() {
+  pagination.page = 1
+  void fetchOrders()
+}
+
+function handleLoadMore() {
+  void fetchOrders({ append: true })
+}
 
 function handleCancel(orderId: number) { cancelTargetId.value = orderId }
 

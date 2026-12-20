@@ -197,6 +197,10 @@
           :columns="cols"
           :data="accounts"
           :loading="loading && accounts.length === 0"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
+          @load-more="handleLoadMore"
           row-key="id"
           :server-side-sort="true"
           @sort="handleSort"
@@ -466,7 +470,6 @@
         </DataTable>
         </div>
       </template>
-      <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
     <CreateAccountModal :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="handleAccountsCreated" />
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
@@ -520,7 +523,6 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, SyncFromCrsModal, TempUnschedStatusModal } from '@/components/account'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
@@ -940,34 +942,41 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
   }, 0)
 }
 
-const refreshTodayStatsBatch = async () => {
+const refreshTodayStatsBatch = async (targetAccountIDs?: number[], merge = false) => {
   // Why this checks both columns:
   // - today_stats column shows dedicated today's metrics.
   // - usage column also embeds today's stats for Key/Bedrock rows.
   // So we only skip fetching when BOTH columns are hidden.
   if (hiddenColumns.has('today_stats') && hiddenColumns.has('usage')) {
-    todayStatsLoading.value = false
-    todayStatsError.value = null
+    if (!merge) {
+      todayStatsLoading.value = false
+      todayStatsError.value = null
+    }
     return
   }
 
-  const accountIDs = accounts.value.map(account => account.id)
-  const reqSeq = ++todayStatsReqSeq.value
+  const accountIDs = targetAccountIDs ?? accounts.value.map(account => account.id)
   if (accountIDs.length === 0) {
-    todayStatsByAccountId.value = {}
-    todayStatsError.value = null
-    todayStatsLoading.value = false
+    if (!merge) {
+      todayStatsReqSeq.value += 1
+      todayStatsByAccountId.value = {}
+      todayStatsError.value = null
+      todayStatsLoading.value = false
+    }
     return
   }
 
-  todayStatsLoading.value = true
-  todayStatsError.value = null
+  const reqSeq = merge ? todayStatsReqSeq.value : ++todayStatsReqSeq.value
+  if (!merge) {
+    todayStatsLoading.value = true
+    todayStatsError.value = null
+  }
 
   try {
     const result = await adminAPI.accounts.getBatchTodayStats(accountIDs)
     if (reqSeq !== todayStatsReqSeq.value) return
     const serverStats = result.stats ?? {}
-    const nextStats: Record<string, WindowStats> = {}
+    const nextStats: Record<string, WindowStats> = merge ? { ...todayStatsByAccountId.value } : {}
     for (const accountID of accountIDs) {
       const key = String(accountID)
       nextStats[key] = serverStats[key] ?? buildDefaultTodayStats()
@@ -975,10 +984,12 @@ const refreshTodayStatsBatch = async () => {
     todayStatsByAccountId.value = nextStats
   } catch (error) {
     if (reqSeq !== todayStatsReqSeq.value) return
-    todayStatsError.value = 'Failed'
+    if (!merge) {
+      todayStatsError.value = 'Failed'
+    }
     console.error('Failed to load account today stats:', error)
   } finally {
-    if (reqSeq === todayStatsReqSeq.value) {
+    if (!merge && reqSeq === todayStatsReqSeq.value) {
       todayStatsLoading.value = false
     }
   }
@@ -1146,13 +1157,14 @@ const syncAccountListDerivedParams = () => {
 const {
   items: accounts,
   loading,
+  loadingMore,
+  hasMore,
   params,
   pagination,
   load: baseLoad,
+  loadMore: baseLoadMore,
   reload: baseReload,
-  debouncedReload: baseDebouncedReload,
-  handlePageChange: baseHandlePageChange,
-  handlePageSizeChange: baseHandlePageSizeChange
+  debouncedReload: baseDebouncedReload
 } = useTableLoader<AccountListItem, any>({
   fetchFn: adminAPI.accounts.list,
   initialParams: {
@@ -1384,20 +1396,18 @@ const debouncedReload = () => {
   baseDebouncedReload()
 }
 
-const handlePageChange = (page: number) => {
+const handleLoadMore = async () => {
+  if (loading.value || loadingMore.value || !hasMore.value) return
   syncAccountListDerivedParams()
   hasPendingListSync.value = false
-  resetAutoRefreshCache()
-  pendingTodayStatsRefresh.value = true
-  baseHandlePageChange(page)
-}
-
-const handlePageSizeChange = (size: number) => {
-  syncAccountListDerivedParams()
-  hasPendingListSync.value = false
-  resetAutoRefreshCache()
-  pendingTodayStatsRefresh.value = true
-  baseHandlePageSizeChange(size)
+  const existingIds = new Set(accounts.value.map(account => account.id))
+  await baseLoadMore()
+  const appendedIds = accounts.value
+    .filter(account => !existingIds.has(account.id))
+    .map(account => account.id)
+  if (appendedIds.length > 0) {
+    void refreshTodayStatsBatch(appendedIds, true)
+  }
 }
 
 const handleSort = (key: string, order: AccountSortOrder) => {
@@ -1526,6 +1536,7 @@ const mergeAccountsIncrementally = (nextRows: Account[]) => {
 
 const refreshAccountsIncrementally = async () => {
   if (autoRefreshFetching.value) return
+  if (pagination.page > 1) return
   syncAccountListDerivedParams()
   autoRefreshFetching.value = true
   try {

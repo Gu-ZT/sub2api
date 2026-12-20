@@ -39,7 +39,7 @@
           <!-- Right: All action buttons -->
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
             <button
-              @click="loadProxies"
+              @click="loadProxies()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -93,10 +93,14 @@
           :columns="columns"
           :data="proxies"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="id"
           default-sort-order="desc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #header-select>
             <input
@@ -362,17 +366,6 @@
           </template>
         </DataTable>
         </div>
-      </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
       </template>
     </TablePageLayout>
 
@@ -1041,7 +1034,6 @@ import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -1054,6 +1046,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { useSwipeSelect } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { formatDateTime } from '@/utils/format'
 import { proxyExpiryBadgeClass, proxyExpiryLabelKey } from '@/utils/proxyExpiry'
 import {
@@ -1124,6 +1117,8 @@ const proxies = ref<Proxy[]>([])
 const visiblePasswordIds = reactive(new Set<number>())
 const copyMenuProxyId = ref<number | null>(null)
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const searchQuery = ref('')
 const filters = reactive({
   protocol: '',
@@ -1135,6 +1130,10 @@ const pagination = reactive({
   total: 0,
   pages: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, pagination.pages, proxies.value.length, pagination.total)
+)
 const sortState = reactive({
   sort_by: 'id',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -1293,16 +1292,29 @@ const buildProxyQueryFilters = () => ({
   sort_order: sortState.sort_order
 })
 
-const loadProxies = async () => {
-  if (abortController) {
-    abortController.abort()
+const loadProxies = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) {
+    return
+  }
+  if (!append) {
+    if (abortController) {
+      abortController.abort()
+    }
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
   }
   const currentAbortController = new AbortController()
   abortController = currentAbortController
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : pagination.page
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loading.value = true
+  }
   try {
     const response = await adminAPI.proxies.list(
-      pagination.page,
+      targetPage,
       pagination.page_size,
       buildProxyQueryFilters(),
       { signal: currentAbortController.signal }
@@ -1310,7 +1322,16 @@ const loadProxies = async () => {
     if (currentAbortController.signal.aborted || abortController !== currentAbortController) {
       return
     }
-    proxies.value = response.items
+    const incoming = response.items || []
+    if (append) {
+      proxies.value = mergePaginatedItems(proxies.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      }
+    } else {
+      proxies.value = incoming
+    }
     pagination.total = response.total
     pagination.pages = response.pages
   } catch (error) {
@@ -1322,9 +1343,14 @@ const loadProxies = async () => {
   } finally {
     if (abortController === currentAbortController) {
       loading.value = false
+      loadingMore.value = false
       abortController = null
     }
   }
+}
+
+const handleLoadMore = () => {
+  loadProxies({ append: true })
 }
 
 const handleFilterChange = () => {
@@ -1339,17 +1365,6 @@ const handleSearch = () => {
     pagination.page = 1
     loadProxies()
   }, 300)
-}
-
-const handlePageChange = (page: number) => {
-  pagination.page = page
-  loadProxies()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadProxies()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {

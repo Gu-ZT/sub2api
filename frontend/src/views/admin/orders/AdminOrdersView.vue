@@ -7,11 +7,11 @@
           <div class="flex-1 sm:max-w-64">
             <input v-model="orderSearch" type="text" :placeholder="t('payment.admin.searchOrders')" class="input" @input="debounceLoadOrders" />
           </div>
-          <Select v-model="orderFilters.status" :options="statusFilterOptions" class="w-36" @change="loadOrders" />
-          <Select v-model="orderFilters.payment_type" :options="paymentTypeFilterOptions" class="w-40" @change="loadOrders" />
-          <Select v-model="orderFilters.order_type" :options="orderTypeFilterOptions" class="w-36" @change="loadOrders" />
+          <Select v-model="orderFilters.status" :options="statusFilterOptions" class="w-36" @change="loadOrders()" />
+          <Select v-model="orderFilters.payment_type" :options="paymentTypeFilterOptions" class="w-40" @change="loadOrders()" />
+          <Select v-model="orderFilters.order_type" :options="orderTypeFilterOptions" class="w-36" @change="loadOrders()" />
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
-            <button @click="loadOrders" :disabled="ordersLoading" class="btn btn-secondary" :title="t('common.refresh')">
+            <button @click="loadOrders()" :disabled="ordersLoading" class="btn btn-secondary" :title="t('common.refresh')">
               <Icon name="refresh" size="md" :class="ordersLoading ? 'animate-spin' : ''" />
             </button>
           </div>
@@ -19,7 +19,15 @@
       </div>
 
       <!-- Table -->
-      <OrderTable :orders="orders" :loading="ordersLoading" show-user>
+      <OrderTable
+        :orders="orders"
+        :loading="ordersLoading"
+        :loading-more="ordersLoadingMore"
+        :has-more="hasMore"
+        :total="orderPagination.total"
+        show-user
+        @load-more="handleLoadMore"
+      >
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
             <button @click="showOrderDetail(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-600">
@@ -56,7 +64,6 @@
           </div>
         </template>
       </OrderTable>
-      <Pagination v-if="orderPagination.total > 0" :page="orderPagination.page" :total="orderPagination.total" :page-size="orderPagination.page_size" @update:page="handleOrderPageChange" @update:pageSize="handleOrderPageSizeChange" />
     </div>
 
     <!-- Order Detail Dialog -->
@@ -124,7 +131,6 @@ import { extractI18nErrorMessage } from '@/utils/apiError'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
 import type { PaymentOrder } from '@/types/payment'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -132,6 +138,7 @@ import AdminRefundDialog from '@/components/admin/payment/AdminRefundDialog.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { currencySymbol } from '@/components/payment/currency'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 
 interface AuditLog {
   id: number
@@ -145,10 +152,18 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const ordersLoading = ref(false)
+const ordersLoadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const orders = ref<PaymentOrder[]>([])
 const orderSearch = ref('')
 const orderFilters = reactive({ status: '', payment_type: '', order_type: '' })
-const orderPagination = reactive({ page: 1, page_size: 20, total: 0 })
+const orderPagination = reactive({ page: 1, page_size: 20, total: 0, pages: 0 })
+let ordersReqSeq = 0
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(orderPagination.page, orderPagination.pages, orders.value.length, orderPagination.total)
+)
 const selectedOrder = ref<PaymentOrder | null>(null)
 const showDetailDialog = ref(false)
 const showRefundDialog = ref(false)
@@ -169,23 +184,51 @@ function debounceLoadOrders() {
   debounceTimer = setTimeout(() => loadOrders(), 300)
 }
 
-async function loadOrders() {
-  ordersLoading.value = true
+async function loadOrders(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (ordersLoading.value || ordersLoadingMore.value || !hasMore.value)) return
+
+  const seq = ++ordersReqSeq
+  const targetPage = append ? orderPagination.page + 1 : 1
+  if (append) {
+    ordersLoadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    ordersLoading.value = true
+  }
   try {
     const res = await adminPaymentAPI.getOrders({
-      page: orderPagination.page, page_size: orderPagination.page_size,
+      page: targetPage, page_size: orderPagination.page_size,
       keyword: orderSearch.value || undefined, status: orderFilters.status || undefined,
       payment_type: orderFilters.payment_type || undefined, order_type: orderFilters.order_type || undefined,
     })
-    orders.value = res.data.items || []
+    if (seq !== ordersReqSeq) return
+    const incoming = res.data.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        orders.value = mergePaginatedItems(orders.value, incoming)
+        orderPagination.page = targetPage
+      }
+    } else {
+      orders.value = incoming
+      orderPagination.page = targetPage
+    }
     orderPagination.total = res.data.total || 0
+    orderPagination.pages = Math.ceil((res.data.total || 0) / orderPagination.page_size)
   } catch (err: unknown) {
+    if (seq !== ordersReqSeq) return
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
-  } finally { ordersLoading.value = false }
+  } finally {
+    if (seq === ordersReqSeq) {
+      ordersLoading.value = false
+      ordersLoadingMore.value = false
+    }
+  }
 }
 
-function handleOrderPageChange(page: number) { orderPagination.page = page; loadOrders() }
-function handleOrderPageSizeChange(size: number) { orderPagination.page_size = size; orderPagination.page = 1; loadOrders() }
+function handleLoadMore() { void loadOrders({ append: true }) }
 
 const statusFilterOptions = computed(() => [
   { value: '', label: t('payment.admin.allStatuses') },

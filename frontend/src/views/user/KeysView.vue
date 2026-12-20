@@ -50,7 +50,7 @@
       <template #actions>
         <div class="flex justify-end gap-3">
           <button
-            @click="loadApiKeys"
+            @click="loadApiKeys()"
             :disabled="loading"
             class="btn btn-secondary"
             :title="t('common.refresh')"
@@ -101,6 +101,10 @@
           :columns="columns"
           :data="apiKeys"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
+          @load-more="handleLoadMore"
           selectable
           row-key="id"
           :selected-keys="selectedIds"
@@ -213,7 +217,7 @@
               <div class="flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t('keys.today') }}:</span>
                 <span
-                  v-if="usageLoading"
+                  v-if="usageLoading && !usageStats[row.id]"
                   data-test="usage-pending"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
@@ -225,7 +229,7 @@
               <div class="mt-0.5 flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t('keys.total') }}:</span>
                 <span
-                  v-if="usageLoading"
+                  v-if="usageLoading && !usageStats[row.id]"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
                 <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
@@ -464,16 +468,6 @@
         </DataTable>
       </template>
 
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
-      </template>
     </TablePageLayout>
 
     <!-- Create/Edit Modal -->
@@ -1266,6 +1260,7 @@
 	import { useOnboardingStore } from '@/stores/onboarding'
 	import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 
 const { t } = useI18n()
 import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
@@ -1273,7 +1268,6 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 	import DataTable from '@/components/common/DataTable.vue'
-	import Pagination from '@/components/common/Pagination.vue'
 	import BaseDialog from '@/components/common/BaseDialog.vue'
 	import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 	import EmptyState from '@/components/common/EmptyState.vue'
@@ -1435,6 +1429,8 @@ const handleBulkUpdated = (succeededIds: number[]) => {
 
 const groups = ref<Group[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const submitting = ref(false)
 const now = ref(new Date())
 let resetTimer: ReturnType<typeof setInterval> | null = null
@@ -1448,6 +1444,16 @@ const pagination = ref({
   total: 0,
   pages: 0
 })
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(
+      pagination.value.page,
+      pagination.value.pages,
+      apiKeys.value.length,
+      pagination.value.total
+    )
+)
 const sortState = ref({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -1724,14 +1730,26 @@ const isAbortError = (error: unknown) => {
   return name === 'AbortError' || code === 'ERR_CANCELED'
 }
 
-const loadApiKeys = async () => {
+const loadApiKeys = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) {
+    return
+  }
+
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
   const { signal } = controller
-  loading.value = true
-  usageStats.value = {}
-  usageLoading.value = false
+  const targetPage = append ? pagination.value.page + 1 : 1
+
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+    usageStats.value = {}
+    usageLoading.value = false
+  }
   try {
     // Build filters
     const filters: {
@@ -1747,19 +1765,33 @@ const loadApiKeys = async () => {
     filters.sort_by = sortState.value.sort_by
     filters.sort_order = sortState.value.sort_order
 
-    const response = await keysAPI.list(pagination.value.page, pagination.value.page_size, filters, {
+    const response = await keysAPI.list(targetPage, pagination.value.page_size, filters, {
       signal
     })
     if (signal.aborted) return
-    apiKeys.value = response.items
-    handleSelectionChange(selectedIds.value)
+
+    const incomingItems = response.items || []
+    if (append) {
+      if (incomingItems.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        apiKeys.value = mergePaginatedItems(apiKeys.value, incomingItems)
+        pagination.value.page = targetPage
+      }
+    } else {
+      apiKeys.value = incomingItems
+      pagination.value.page = targetPage
+      handleSelectionChange(selectedIds.value)
+    }
     pagination.value.total = response.total
     pagination.value.pages = response.pages
 
     // 用量统计要聚合 30 天的 usage_logs，可能比列表慢很多：不阻塞表格渲染，单独加载
-    usageLoading.value = response.items.length > 0
-    if (response.items.length > 0) {
-      void loadUsageStats(response.items.map((k) => k.id), signal)
+    if (incomingItems.length > 0) {
+      if (!append) {
+        usageLoading.value = true
+      }
+      void loadUsageStats(incomingItems.map((k) => k.id), signal, append)
     }
   } catch (error) {
     if (isAbortError(error)) {
@@ -1769,24 +1801,31 @@ const loadApiKeys = async () => {
   } finally {
     if (abortController === controller) {
       loading.value = false
+      loadingMore.value = false
     }
   }
 }
 
-const loadUsageStats = async (keyIds: number[], signal: AbortSignal) => {
+const loadUsageStats = async (keyIds: number[], signal: AbortSignal, merge = false) => {
   try {
     const usageResponse = await usageAPI.getDashboardApiKeysUsage(keyIds, { signal })
     if (signal.aborted) return
-    usageStats.value = usageResponse.stats
+    usageStats.value = merge
+      ? { ...usageStats.value, ...usageResponse.stats }
+      : usageResponse.stats
   } catch (e) {
     if (!isAbortError(e)) {
       console.error('Failed to load usage stats:', e)
     }
   } finally {
-    if (!signal.aborted) {
+    if (!merge && !signal.aborted) {
       usageLoading.value = false
     }
   }
+}
+
+const handleLoadMore = () => {
+  loadApiKeys({ append: true })
 }
 
 const loadGroups = async () => {
@@ -1821,19 +1860,6 @@ const openUseKeyModal = (key: ApiKey) => {
 const closeUseKeyModal = () => {
   showUseKeyModal.value = false
   selectedKey.value = null
-}
-
-const handlePageChange = (page: number) => {
-  selectedIds.value = []
-  pagination.value.page = page
-  loadApiKeys()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  selectedIds.value = []
-  pagination.value.page_size = pageSize
-  pagination.value.page = 1
-  loadApiKeys()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {

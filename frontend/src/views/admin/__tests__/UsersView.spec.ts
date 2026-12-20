@@ -87,9 +87,10 @@ const createAdminUser = (overrides: Partial<AdminUser> = {}): AdminUser => ({
 
 const DataTableStub = {
   props: ['columns', 'data', 'selectedKeys'],
-  emits: ['sort', 'update:selectedKeys'],
+  emits: ['sort', 'update:selectedKeys', 'loadMore'],
   template: `
     <div>
+      <button data-test="next-page" @click="$emit('loadMore')">next</button>
       <div data-test="columns">{{ columns.map(col => col.key).join(',') }}</div>
       <div data-test="row-order">{{ data.map(row => row.email).join(',') }}</div>
       <div data-test="row-state">{{ data.map(row => [row.id, row.status, row.current_concurrency].join(':')).join(',') }}</div>

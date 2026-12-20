@@ -7,11 +7,15 @@
         :columns="columns"
         :data="rows"
         :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :total="total"
         clickable-rows
         server-side-sort
         default-sort-key="created_at"
         default-sort-order="desc"
         @sort="onSort"
+        @load-more="emit('load-more')"
         @rowClick="(row) => emit('openErrorDetail', row.id)"
       >
         <template #cell-created_at="{ row }">
@@ -164,17 +168,6 @@
         <template #empty><EmptyState :message="t('admin.ops.errorLog.noErrors')" /></template>
       </DataTable>
     </div>
-
-    <div class="flex-shrink-0">
-      <Pagination
-        v-if="total > 0"
-        :total="total"
-        :page="page"
-        :page-size="pageSize"
-        @update:page="emit('update:page', $event)"
-        @update:pageSize="emit('update:pageSize', $event)"
-      />
-    </div>
   </div>
 </template>
 
@@ -183,7 +176,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
 import type { OpsErrorLog } from '@/api/admin/ops'
@@ -289,8 +281,10 @@ interface Props {
   rows: OpsErrorLog[]
   total: number
   loading: boolean
-  page: number
-  pageSize: number
+  loadingMore?: boolean
+  hasMore?: boolean
+  page?: number
+  pageSize?: number
   /** 用户邮箱可点击(emit userClick),仅在有弹窗承接的使用方开启 */
   userClickable?: boolean
   /** 列设置:仅显示这些 key 的列;不传则全量 */
@@ -303,6 +297,7 @@ interface Props {
 
 interface Emits {
   (e: 'openErrorDetail', id: number): void
+  (e: 'load-more'): void
   (e: 'update:page', value: number): void
   (e: 'update:pageSize', value: number): void
   (e: 'ipGeoBatchFailed'): void

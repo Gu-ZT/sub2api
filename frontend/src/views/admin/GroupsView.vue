@@ -26,14 +26,14 @@
               :options="platformFilterOptions"
               :placeholder="t('admin.groups.allPlatforms')"
               class="w-44"
-              @change="loadGroups"
+              @change="handleFilterChange"
             />
             <Select
               v-model="filters.status"
               :options="statusOptions"
               :placeholder="t('admin.groups.allStatus')"
               class="w-40"
-              @change="loadGroups"
+              @change="handleFilterChange"
             />
             <Select
               v-if="!authStore.isSimpleMode"
@@ -41,7 +41,7 @@
               :options="exclusiveOptions"
               :placeholder="t('admin.groups.allGroups')"
               class="w-44"
-              @change="loadGroups"
+              @change="handleFilterChange"
             />
           </div>
 
@@ -50,7 +50,7 @@
             class="flex w-full flex-shrink-0 flex-wrap items-center justify-end gap-3 lg:w-auto"
           >
             <button
-              @click="loadGroups"
+              @click="loadGroups()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -119,10 +119,14 @@
           :columns="columns"
           :data="groups"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="sort_order"
           default-sort-order="asc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #cell-name="{ value }">
             <span class="font-medium text-gray-900 dark:text-white">{{
@@ -463,17 +467,6 @@
             />
           </template>
         </DataTable>
-      </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
       </template>
     </TablePageLayout>
 
@@ -4240,7 +4233,6 @@ import type { Column } from "@/components/common/types";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import TablePageLayout from "@/components/layout/TablePageLayout.vue";
 import DataTable from "@/components/common/DataTable.vue";
-import Pagination from "@/components/common/Pagination.vue";
 import Toggle from "@/components/common/Toggle.vue";
 import HelpTooltip from "@/components/common/HelpTooltip.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -4274,6 +4266,7 @@ import { createStableObjectKeyResolver } from "@/utils/stableObjectKey";
 import { extractApiErrorMessage } from "@/utils/apiError";
 import { useKeyedDebouncedSearch } from "@/composables/useKeyedDebouncedSearch";
 import { getPersistedPageSize } from "@/composables/usePersistedPageSize";
+import { hasMorePages, mergePaginatedItems } from "@/composables/useInfiniteScroll";
 import {
   createDefaultMessagesDispatchFormState,
   messagesDispatchConfigToFormState,
@@ -4737,6 +4730,8 @@ const copyAccountsGroupOptionsForEdit = computed(() => {
 
 const groups = ref<AdminGroup[]>([]);
 const loading = ref(false);
+const loadingMore = ref(false);
+const noMoreFromEmptyBatch = ref(false);
 type GroupUsageSummary = {
   today_cost: number;
   yesterday_cost: number;
@@ -4770,6 +4765,11 @@ const pagination = reactive({
   total: 0,
   pages: 0,
 });
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(pagination.page, pagination.pages, groups.value.length, pagination.total),
+);
 const sortState = reactive({
   sort_by: "sort_order",
   sort_order: "asc" as "asc" | "desc",
@@ -5576,17 +5576,25 @@ const cancelUnsupportedLive = () => {
   pendingLiveForm.value = null;
 };
 
-const loadGroups = async () => {
-  if (abortController) {
-    abortController.abort();
+const loadGroups = async (options?: { append?: boolean }) => {
+  const append = options?.append === true;
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return;
+  if (!append) {
+    if (abortController) {
+      abortController.abort();
+    }
+    loadingMore.value = false;
+    noMoreFromEmptyBatch.value = false;
   }
   const currentController = new AbortController();
   abortController = currentController;
   const { signal } = currentController;
-  loading.value = true;
+  const targetPage = append ? pagination.page + 1 : pagination.page;
+  if (append) loadingMore.value = true;
+  else loading.value = true;
   try {
     const response = await adminAPI.groups.list(
-      pagination.page,
+      targetPage,
       pagination.page_size,
       {
         platform: (filters.platform as GroupPlatform) || undefined,
@@ -5601,7 +5609,14 @@ const loadGroups = async () => {
       { signal },
     );
     if (signal.aborted) return;
-    groups.value = response.items;
+    const incoming = response.items || [];
+    if (append) {
+      groups.value = mergePaginatedItems(groups.value, incoming);
+      pagination.page = targetPage;
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true;
+    } else {
+      groups.value = incoming;
+    }
     pagination.total = response.total;
     pagination.pages = response.pages;
     if (hasVisibleUsageSummaryConsumer.value) {
@@ -5625,8 +5640,13 @@ const loadGroups = async () => {
   } finally {
     if (abortController === currentController && !signal.aborted) {
       loading.value = false;
+      loadingMore.value = false;
     }
   }
+};
+
+const handleLoadMore = () => {
+  loadGroups({ append: true });
 };
 
 const formatCost = (cost: number): string => {
@@ -5721,13 +5741,7 @@ const handleSearch = () => {
   }, 300);
 };
 
-const handlePageChange = (page: number) => {
-  pagination.page = page;
-  loadGroups();
-};
-
-const handlePageSizeChange = (pageSize: number) => {
-  pagination.page_size = pageSize;
+const handleFilterChange = () => {
   pagination.page = 1;
   loadGroups();
 };

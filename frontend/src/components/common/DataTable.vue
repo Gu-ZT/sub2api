@@ -87,6 +87,16 @@
           </div>
         </div>
       </div>
+      <InfiniteScrollFooter
+        v-if="infiniteScrollEnabled"
+        :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :loaded-count="data?.length ?? 0"
+        :total="total"
+        :scroll-root="null"
+        @load-more="emit('loadMore')"
+      />
     </template>
   </div>
 
@@ -259,6 +269,17 @@
         </template>
       </tbody>
     </table>
+    <div v-if="infiniteScrollEnabled" class="sticky left-0 w-full">
+      <InfiniteScrollFooter
+        :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :loaded-count="data?.length ?? 0"
+        :total="total"
+        :scroll-root="tableWrapperRef"
+        @load-more="emit('loadMore')"
+      />
+    </div>
   </div>
 </template>
 
@@ -268,6 +289,7 @@ import { useVirtualizer, observeElementRect as observeElementRectDefault } from 
 import { useI18n } from 'vue-i18n'
 import type { Column } from './types'
 import Icon from '@/components/icons/Icon.vue'
+import InfiniteScrollFooter from './InfiniteScrollFooter.vue'
 
 const { t } = useI18n()
 
@@ -281,6 +303,7 @@ const emit = defineEmits<{
   rowClick: [row: any]
   'update:selectedKeys': [keys: Array<string | number>]
   selectionChange: [keys: Array<string | number>]
+  loadMore: []
 }>()
 
 // 表格容器引用
@@ -471,6 +494,12 @@ interface Props {
   selectedKeys?: Array<string | number>
   /** Accessible label for a row selection checkbox. */
   selectionLabel?: string | ((row: any) => string)
+  /** Whether an additional page is currently being appended (infinite scroll). */
+  loadingMore?: boolean
+  /** Whether more pages are available to load on scroll. Passing this enables infinite scroll footer. */
+  hasMore?: boolean
+  /** Total item count reported by the server for infinite scroll status text. */
+  total?: number
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -481,8 +510,15 @@ const props = withDefaults(defineProps<Props>(), {
   defaultSortOrder: 'asc',
   serverSideSort: false,
   selectable: false,
-  selectedKeys: () => []
+  selectedKeys: () => [],
+  loadingMore: undefined,
+  hasMore: undefined,
+  total: undefined
 })
+
+const infiniteScrollEnabled = computed(
+  () => props.hasMore !== undefined || props.loadingMore !== undefined
+)
 
 const sortKey = ref<string>('')
 const sortOrder = ref<'asc' | 'desc'>('asc')
@@ -941,12 +977,19 @@ watch(
   { flush: 'post' }
 )
 
+const scrollToTop = () => {
+  if (tableWrapperRef.value) {
+    tableWrapperRef.value.scrollTop = 0
+  }
+}
+
 defineExpose({
   virtualizer: rowVirtualizer,
   shouldVirtualize,
   sortedData,
   resolveRowKey,
   tableWrapperEl: tableWrapperRef,
+  scrollToTop,
 })
 </script>
 

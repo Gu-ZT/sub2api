@@ -9,7 +9,7 @@
           </div>
           <input v-model="filters.start_at" type="date" class="input w-full sm:w-44" :title="t('admin.affiliates.records.startAt')" @change="reloadFromFirstPage" />
           <input v-model="filters.end_at" type="date" class="input w-full sm:w-44" :title="t('admin.affiliates.records.endAt')" @change="reloadFromFirstPage" />
-          <button class="btn btn-secondary px-2 md:px-3" :disabled="loading" :title="t('common.refresh')" @click="loadRecords">
+          <button class="btn btn-secondary px-2 md:px-3" :disabled="loading" :title="t('common.refresh')" @click="loadRecords()">
             <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
           </button>
           <button
@@ -29,11 +29,15 @@
           :columns="columns"
           :data="records"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="created_at"
           default-sort-order="desc"
           :sort-storage-key="sortStorageKey"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #cell-inviter="{ row }">
             <UserCell
@@ -120,17 +124,6 @@
           </template>
         </DataTable>
       </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
-      </template>
     </TablePageLayout>
 
     <AffiliateOfflineWithdrawDialog
@@ -174,12 +167,12 @@ import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import AffiliateOfflineWithdrawDialog from './AffiliateOfflineWithdrawDialog.vue'
 import type { Column } from '@/components/common/types'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { useAppStore } from '@/stores/app'
 import { affiliatesAPI, type AffiliateInviteRecord, type AffiliateRebateRecord, type AffiliateTransferRecord, type AffiliateUserOverview, type ListAffiliateRecordsParams } from '@/api/admin/affiliates'
 import type { PaginatedResponse } from '@/types'
@@ -196,9 +189,15 @@ const props = defineProps<{
 const { t } = useI18n()
 const appStore = useAppStore()
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const records = ref<AffiliateRecord[]>([])
 const filters = reactive({ search: '', start_at: '', end_at: '' })
 const pagination = reactive({ page: 1, page_size: 20, total: 0 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, 0, records.value.length, pagination.total)
+)
 const overviewDialog = ref(false)
 const overviewLoading = ref(false)
 const selectedOverview = ref<AffiliateUserOverview | null>(null)
@@ -292,17 +291,45 @@ async function fetchRecords(params: ListAffiliateRecordsParams): Promise<Paginat
   return affiliatesAPI.listTransferRecords(params)
 }
 
-async function loadRecords() {
-  loading.value = true
+let activeRequestId = 0
+
+async function loadRecords(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  const reqId = ++activeRequestId
+  const targetPage = append ? pagination.page + 1 : pagination.page
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
-    const res = await fetchRecords(buildParams())
-    records.value = res.items || []
+    const res = await fetchRecords({ ...buildParams(), page: targetPage })
+    if (reqId !== activeRequestId) return
+    const incoming = res.items || []
+    if (append) {
+      records.value = mergePaginatedItems(records.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      records.value = incoming
+    }
     pagination.total = res.total || 0
   } catch (error) {
+    if (reqId !== activeRequestId) return
     appStore.showError(extractI18nErrorMessage(error, t, 'admin.affiliates.errors', t('common.error')))
   } finally {
-    loading.value = false
+    if (reqId === activeRequestId) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+function handleLoadMore() {
+  void loadRecords({ append: true })
 }
 
 function debounceLoad() {
@@ -311,17 +338,6 @@ function debounceLoad() {
 }
 
 function reloadFromFirstPage() {
-  pagination.page = 1
-  void loadRecords()
-}
-
-function handlePageChange(page: number) {
-  pagination.page = page
-  void loadRecords()
-}
-
-function handlePageSizeChange(size: number) {
-  pagination.page_size = size
   pagination.page = 1
   void loadRecords()
 }

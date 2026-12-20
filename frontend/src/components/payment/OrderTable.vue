@@ -1,5 +1,13 @@
 <template>
-  <DataTable :columns="columns" :data="orders" :loading="loading">
+  <DataTable
+    :columns="columns"
+    :data="orders"
+    :loading="loading"
+    :loading-more="loadingMore"
+    :has-more="hasMore"
+    :total="total"
+    @load-more="emit('load-more')"
+  >
     <template #cell-id="{ value }">
       <span class="font-mono text-sm">#{{ value }}</span>
     </template>
@@ -55,7 +63,14 @@ const { t } = useI18n()
 const props = defineProps<{
   orders: PaymentOrder[]
   loading: boolean
+  loadingMore?: boolean
+  hasMore?: boolean
+  total?: number
   showUser?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'load-more'): void
 }>()
 
 function formatDate(dateStr: string) { return new Date(dateStr).toLocaleString() }

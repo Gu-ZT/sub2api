@@ -98,7 +98,14 @@
           </tr>
         </tbody>
       </table>
-      <Pagination :total="total" :page="page" :page-size="pageSize" @update:page="$emit('page', $event)" @update:page-size="$emit('page-size', $event)" />
+      <InfiniteScrollFooter
+        :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :loaded-count="events.length"
+        :total="total"
+        @load-more="emit('load-more')"
+      />
     </div>
   </section>
 </template>
@@ -106,18 +113,20 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Pagination from '@/components/common/Pagination.vue'
+import InfiniteScrollFooter from '@/components/common/InfiniteScrollFooter.vue'
 import type { PromptAuditEvent, PromptEventFilters } from '../types'
 import { cloneData, emptyEventFilters, SCANNER_CATALOG } from '../viewModel'
 
 const props = defineProps<{
-  events: PromptAuditEvent[]; total: number; page: number; pageSize: number
+  events: PromptAuditEvent[]; total: number; page?: number; pageSize?: number
   filters: PromptEventFilters; selectedIds: number[]; loading: boolean; error: string
+  loadingMore?: boolean; hasMore?: boolean
 }>()
 const emit = defineEmits<{
   (event: 'filters-change', value: PromptEventFilters): void
   (event: 'search', value: PromptEventFilters): void
   (event: 'selection', value: number[]): void
+  (event: 'load-more'): void
   (event: 'page', value: number): void
   (event: 'page-size', value: number): void
   (event: 'view', id: number): void

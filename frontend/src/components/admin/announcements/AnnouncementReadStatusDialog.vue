@@ -16,7 +16,7 @@
             @input="handleSearch"
           />
         </div>
-        <button @click="load" :disabled="loading" class="btn btn-secondary" :title="t('common.refresh')">
+        <button @click="load()" :disabled="loading" class="btn btn-secondary" :title="t('common.refresh')">
           <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
         </button>
       </div>
@@ -25,10 +25,15 @@
         :columns="columns"
         :data="items"
         :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :total="pagination.total"
+        row-key="user_id"
         :server-side-sort="true"
         default-sort-key="email"
         default-sort-order="asc"
         @sort="handleSort"
+        @load-more="handleLoadMore"
       >
         <template #cell-email="{ value }">
           <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
@@ -50,15 +55,6 @@
           </span>
         </template>
       </DataTable>
-
-      <Pagination
-        v-if="pagination.total > 0"
-        :page="pagination.page"
-        :total="pagination.total"
-        :page-size="pagination.page_size"
-        @update:page="handlePageChange"
-        @update:pageSize="handlePageSizeChange"
-      />
     </div>
 
     <template #footer>
@@ -78,10 +74,10 @@ import { formatDateTime } from '@/utils/format'
 import type { AnnouncementUserReadStatus } from '@/types'
 import type { Column } from '@/components/common/types'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import Icon from '@/components/icons/Icon.vue'
 
 const { t } = useI18n()
@@ -97,6 +93,8 @@ const emit = defineEmits<{
 }>()
 
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const search = ref('')
 
 const pagination = reactive({
@@ -112,6 +110,11 @@ const sortState = reactive({
 })
 
 const items = ref<AnnouncementUserReadStatus[]>([])
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(pagination.page, pagination.pages, items.value.length, pagination.total)
+)
 
 const columns = computed<Column[]>(() => [
   { key: 'email', label: t('common.email'), sortable: true },
@@ -126,6 +129,8 @@ let searchDebounceTimer: number | null = null
 
 function resetDialogState() {
   loading.value = false
+  loadingMore.value = false
+  noMoreFromEmptyBatch.value = false
   search.value = ''
   items.value = []
   pagination.page = 1
@@ -147,19 +152,27 @@ function cancelPendingLoad(resetState = false) {
   }
 }
 
-async function load() {
+async function load(options?: { append?: boolean }) {
   if (!props.show || !props.announcementId) return
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
 
   currentController?.abort()
   const requestController = new AbortController()
   currentController = requestController
   const { signal } = requestController
+  const targetPage = append ? pagination.page + 1 : 1
 
   try {
-    loading.value = true
+    if (append) {
+      loadingMore.value = true
+    } else {
+      noMoreFromEmptyBatch.value = false
+      loading.value = true
+    }
     const res = await adminAPI.announcements.getReadStatus(
       props.announcementId,
-      pagination.page,
+      targetPage,
       pagination.page_size,
       {
         search: search.value,
@@ -171,10 +184,20 @@ async function load() {
 
     if (signal.aborted || currentController !== requestController) return
 
-    items.value = res.items
+    const incoming = res.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        items.value = mergePaginatedItems(items.value, incoming, (row) => row.user_id)
+        pagination.page = targetPage
+      }
+    } else {
+      items.value = incoming
+      pagination.page = res.page || targetPage
+    }
     pagination.total = res.total
     pagination.pages = res.pages
-    pagination.page = res.page
     pagination.page_size = res.page_size
   } catch (error: any) {
     if (
@@ -190,20 +213,14 @@ async function load() {
   } finally {
     if (currentController === requestController) {
       loading.value = false
+      loadingMore.value = false
       currentController = null
     }
   }
 }
 
-function handlePageChange(page: number) {
-  pagination.page = page
-  load()
-}
-
-function handlePageSizeChange(pageSize: number) {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  load()
+function handleLoadMore() {
+  void load({ append: true })
 }
 
 function handleSort(key: string, order: 'asc' | 'desc') {

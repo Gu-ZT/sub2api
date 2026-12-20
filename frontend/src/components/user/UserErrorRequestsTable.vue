@@ -7,11 +7,15 @@
         :columns="columns"
         :data="rows"
         :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :total="total"
         clickable-rows
         server-side-sort
         default-sort-key="created_at"
         default-sort-order="desc"
         @sort="onSort"
+        @load-more="emit('load-more')"
         @rowClick="(row) => openDetail(row.id)"
       >
         <template #cell-model="{ row }">
@@ -105,17 +109,6 @@
       </DataTable>
     </div>
 
-    <div class="flex-shrink-0">
-      <Pagination
-        v-if="total > 0"
-        :page="page"
-        :page-size="pageSize"
-        :total="total"
-        @update:page="$emit('update:page', $event)"
-        @update:pageSize="$emit('update:pageSize', $event)"
-      />
-    </div>
-
     <UserErrorDetailModal v-model:show="showDetail" :error-id="selectedId" />
   </div>
 </template>
@@ -125,7 +118,6 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import UserErrorDetailModal from '@/components/user/UserErrorDetailModal.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
@@ -144,13 +136,16 @@ const props = defineProps<{
   rows: UserErrorRequest[]
   total: number
   loading: boolean
-  page: number
-  pageSize: number
+  loadingMore?: boolean
+  hasMore?: boolean
+  page?: number
+  pageSize?: number
   /** 列设置:仅显示这些 key 的列;不传则全显(key 须与 allColumns 一致) */
   visibleColumnKeys?: string[]
 }>()
 
 const emit = defineEmits<{
+  (e: 'load-more'): void
   (e: 'update:page', v: number): void
   (e: 'update:pageSize', v: number): void
   (e: 'ipGeoBatchFailed'): void
