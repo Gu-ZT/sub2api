@@ -4,7 +4,8 @@ import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import LogRetentionSelect from './LogRetentionSelect.vue'
 import { opsAPI, type OpsRuntimeLogConfig, type OpsSystemLog, type OpsSystemLogSinkHealth } from '@/api/admin/ops'
-import Pagination from '@/components/common/Pagination.vue'
+import InfiniteScrollFooter from '@/components/common/InfiniteScrollFooter.vue'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import Select from '@/components/common/Select.vue'
 import { useAppStore } from '@/stores'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -24,10 +25,20 @@ const props = withDefaults(defineProps<{
 })
 
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const logs = ref<OpsSystemLog[]>([])
 const total = ref(0)
 const page = ref(1)
+const pages = ref(0)
 const pageSize = ref(20)
+let fetchSeq = 0
+
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(page.value, pages.value, logs.value.length, total.value)
+)
 
 const health = ref<OpsSystemLogSinkHealth>({
   queue_depth: 0,
@@ -173,9 +184,9 @@ const toRFC3339 = (value: string) => {
   return d.toISOString()
 }
 
-const buildQuery = () => {
+const buildQuery = (targetPage = page.value) => {
   const query: Record<string, any> = {
-    page: page.value,
+    page: targetPage,
     page_size: pageSize.value,
     time_range: filters.time_range
   }
@@ -208,18 +219,49 @@ const buildQuery = () => {
   return query
 }
 
-const fetchLogs = async () => {
-  loading.value = true
+const fetchLogs = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+
+  const seq = ++fetchSeq
+  const targetPage = append ? page.value + 1 : 1
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
-    const res = await opsAPI.listSystemLogs(buildQuery())
-    logs.value = res.items || []
+    const res = await opsAPI.listSystemLogs(buildQuery(targetPage))
+    if (seq !== fetchSeq) return
+    const incoming = res.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        logs.value = mergePaginatedItems(logs.value, incoming)
+        page.value = targetPage
+      }
+    } else {
+      logs.value = incoming
+      page.value = targetPage
+    }
     total.value = res.total || 0
+    pages.value = res.pages || 0
   } catch (err: any) {
+    if (seq !== fetchSeq) return
     console.error('[OpsSystemLogTable] Failed to fetch logs', err)
     appStore.showError(err?.response?.data?.detail || t('admin.ops.systemLogs.loadFailed'))
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+const handleLoadMore = () => {
+  void fetchLogs({ append: true })
 }
 
 const fetchHealth = async () => {
@@ -371,17 +413,6 @@ watch(() => props.refreshToken, () => {
   fetchLogs()
   fetchHealth()
 })
-
-const onPageChange = (next: number) => {
-  page.value = next
-  fetchLogs()
-}
-
-const onPageSizeChange = (next: number) => {
-  pageSize.value = next
-  page.value = 1
-  fetchLogs()
-}
 
 const applyFilters = () => {
   page.value = 1
@@ -589,12 +620,13 @@ onMounted(async () => {
           </tbody>
         </table>
       </div>
-      <Pagination
+      <InfiniteScrollFooter
+        :loading="loading"
+        :loading-more="loadingMore"
+        :has-more="hasMore"
+        :loaded-count="logs.length"
         :total="total"
-        :page="page"
-        :page-size="pageSize"
-        @update:page="onPageChange"
-        @update:page-size="onPageSizeChange"
+        @load-more="handleLoadMore"
       />
     </div>
   </section>

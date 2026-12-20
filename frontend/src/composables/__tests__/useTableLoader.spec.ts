@@ -248,4 +248,106 @@ describe('useTableLoader', () => {
       await load()
     })
   })
+
+  // --- 无限滚动加载更多 ---
+
+  describe('无限滚动 loadMore', () => {
+    it('loadMore 追加下一页并按 id 去重', async () => {
+      const fetchFn = vi.fn()
+        .mockResolvedValueOnce({ items: [{ id: 1 }, { id: 2 }], total: 4, pages: 2 })
+        .mockResolvedValueOnce({ items: [{ id: 2 }, { id: 3 }, { id: 4 }], total: 4, pages: 2 })
+
+      const { items, pagination, hasMore, loadingMore, load, loadMore } = useTableLoader<{ id: number }>({
+        fetchFn,
+        pageSize: 20,
+      })
+
+      await load()
+      expect(items.value).toEqual([{ id: 1 }, { id: 2 }])
+      expect(hasMore.value).toBe(true)
+
+      await loadMore()
+      expect(fetchFn).toHaveBeenLastCalledWith(2, 20, expect.anything(), expect.anything())
+      expect(items.value).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }])
+      expect(pagination.page).toBe(2)
+      expect(loadingMore.value).toBe(false)
+      expect(hasMore.value).toBe(false)
+    })
+
+    it('返回空批次后停止继续加载', async () => {
+      const fetchFn = vi.fn()
+        .mockResolvedValueOnce({ items: [{ id: 1 }], total: 10, pages: 5 })
+        .mockResolvedValueOnce({ items: [], total: 10, pages: 5 })
+
+      const { items, pagination, hasMore, load, loadMore } = useTableLoader<{ id: number }>({ fetchFn })
+
+      await load()
+      await loadMore()
+
+      expect(items.value).toEqual([{ id: 1 }])
+      expect(pagination.page).toBe(1)
+      expect(hasMore.value).toBe(false)
+
+      fetchFn.mockClear()
+      await loadMore()
+      expect(fetchFn).not.toHaveBeenCalled()
+    })
+
+    it('并发 loadMore 请求会被忽略', async () => {
+      let resolveSecond: (v: any) => void
+      const fetchFn = vi.fn()
+        .mockResolvedValueOnce({ items: [{ id: 1 }], total: 4, pages: 2 })
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
+
+      const { loadingMore, load, loadMore } = useTableLoader<{ id: number }>({ fetchFn })
+      await load()
+
+      const p1 = loadMore()
+      expect(loadingMore.value).toBe(true)
+      const p2 = loadMore()
+      expect(fetchFn).toHaveBeenCalledTimes(2)
+
+      resolveSecond!({ items: [{ id: 2 }], total: 4, pages: 2 })
+      await Promise.all([p1, p2])
+      expect(loadingMore.value).toBe(false)
+    })
+
+    it('reload 会中止进行中的 loadMore 并重置到第 1 页', async () => {
+      let aborted = false
+      const fetchFn = vi.fn()
+        .mockResolvedValueOnce({ items: [{ id: 1 }], total: 4, pages: 2 })
+        .mockImplementationOnce((_p, _s, _params, opts) => new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener('abort', () => {
+            aborted = true
+            reject({ name: 'CanceledError', code: 'ERR_CANCELED' })
+          })
+        }))
+        .mockResolvedValueOnce({ items: [{ id: 99 }], total: 1, pages: 1 })
+
+      const { items, pagination, load, loadMore, reload } = useTableLoader<{ id: number }>({ fetchFn })
+      await load()
+
+      const appendPromise = loadMore()
+      await reload()
+      await appendPromise
+
+      expect(aborted).toBe(true)
+      expect(pagination.page).toBe(1)
+      expect(items.value).toEqual([{ id: 99 }])
+    })
+
+    it('loadMore 失败时保留已有 items 和页码', async () => {
+      const fetchFn = vi.fn()
+        .mockResolvedValueOnce({ items: [{ id: 1 }], total: 4, pages: 2 })
+        .mockRejectedValueOnce(new Error('Network down'))
+
+      const { items, pagination, loadingMore, load, loadMore } = useTableLoader<{ id: number }>({ fetchFn })
+      await load()
+
+      await expect(loadMore()).rejects.toThrow('Network down')
+      expect(items.value).toEqual([{ id: 1 }])
+      expect(pagination.page).toBe(1)
+      expect(loadingMore.value).toBe(false)
+    })
+  })
 })

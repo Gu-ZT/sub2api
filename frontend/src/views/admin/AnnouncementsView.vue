@@ -23,7 +23,7 @@
           <!-- Right: Action buttons -->
           <div class="flex flex-1 flex-wrap items-center justify-end gap-2">
             <button
-              @click="loadAnnouncements"
+              @click="loadAnnouncements()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -43,10 +43,14 @@
           :columns="columns"
           :data="announcements"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="created_at"
           default-sort-order="desc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #cell-title="{ value, row }">
             <div class="min-w-0">
@@ -155,17 +159,6 @@
           </template>
         </DataTable>
       </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
-      </template>
     </TablePageLayout>
 
     <!-- Create/Edit Dialog -->
@@ -261,6 +254,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import type { AdminGroup, Announcement, AnnouncementTargeting } from '@/types'
@@ -269,7 +263,6 @@ import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -285,6 +278,8 @@ const appStore = useAppStore()
 
 const announcements = ref<Announcement[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 
 const filters = reactive({
   status: '',
@@ -297,6 +292,10 @@ const pagination = reactive({
   total: 0,
   pages: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, pagination.pages, announcements.value.length, pagination.total)
+)
 
 const sortState = reactive({
   sort_by: 'created_at',
@@ -347,15 +346,23 @@ const targetingSummary = (targeting: AnnouncementTargeting) => {
 // ===== CRUD / list =====
 let currentController: AbortController | null = null
 
-async function loadAnnouncements() {
-  currentController?.abort()
+async function loadAnnouncements(options?: { append?: boolean }) {
+  const append = Boolean(options?.append)
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    currentController?.abort()
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
+  }
   const requestController = new AbortController()
   currentController = requestController
   const { signal } = requestController
+  const targetPage = append ? pagination.page + 1 : pagination.page
 
   try {
-    loading.value = true
-    const res = await adminAPI.announcements.list(pagination.page, pagination.page_size, {
+    if (append) loadingMore.value = true
+    else loading.value = true
+    const res = await adminAPI.announcements.list(targetPage, pagination.page_size, {
       status: filters.status || undefined,
       search: searchQuery.value || undefined,
       sort_by: sortState.sort_by,
@@ -364,10 +371,17 @@ async function loadAnnouncements() {
 
     if (signal.aborted || currentController !== requestController) return
 
-    announcements.value = res.items
+    const incoming = res.items || []
+    if (append) {
+      announcements.value = mergePaginatedItems(announcements.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      announcements.value = incoming
+      pagination.page = res.page
+    }
     pagination.total = res.total
     pagination.pages = res.pages
-    pagination.page = res.page
     pagination.page_size = res.page_size
   } catch (error: any) {
     if (
@@ -383,20 +397,14 @@ async function loadAnnouncements() {
   } finally {
     if (currentController === requestController) {
       loading.value = false
+      loadingMore.value = false
       currentController = null
     }
   }
 }
 
-function handlePageChange(page: number) {
-  pagination.page = page
-  loadAnnouncements()
-}
-
-function handlePageSizeChange(pageSize: number) {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadAnnouncements()
+function handleLoadMore() {
+  loadAnnouncements({ append: true })
 }
 
 function handleStatusChange() {

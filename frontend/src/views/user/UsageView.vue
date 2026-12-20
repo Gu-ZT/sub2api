@@ -185,6 +185,9 @@
         <UsageTable
           :data="usageLogs"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :columns="visibleColumns"
           :server-side-sort="true"
           :show-account-billing="false"
@@ -192,16 +195,8 @@
           default-sort-key="created_at"
           default-sort-order="desc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
           @ipGeoBatchFailed="handleIpGeoBatchFailed"
-        />
-
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
         />
       </template>
 
@@ -210,12 +205,13 @@
         :rows="errorRows"
         :total="errorTotal"
         :loading="errorLoading"
+        :loading-more="errorLoadingMore"
+        :has-more="errorHasMore"
         :page="errorPage"
         :page-size="errorPageSize"
         :visible-column-keys="errVisibleColumnKeys"
         @sort="onErrorSort"
-        @update:page="onErrorPage"
-        @update:pageSize="onErrorPageSize"
+        @load-more="handleLoadMoreErrors"
         @ipGeoBatchFailed="handleIpGeoBatchFailed"
       />
     </div>
@@ -230,7 +226,6 @@ import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
@@ -242,6 +237,7 @@ import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { formatReasoningEffort } from '@/utils/format'
 import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode } from '@/utils/billingMode'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
@@ -377,7 +373,23 @@ const pagination = reactive({
   page: 1,
   page_size: getPersistedPageSize(),
   total: 0,
+  pages: 0,
 })
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(pagination.page, pagination.pages, usageLogs.value.length, pagination.total)
+)
+const errorLoadingMore = ref(false)
+const errorNoMoreFromEmptyBatch = ref(false)
+const errorPages = ref(0)
+const errorHasMore = computed(
+  () =>
+    !errorNoMoreFromEmptyBatch.value &&
+    hasMorePages(errorPage.value, errorPages.value, errorRows.value.length, errorTotal.value)
+)
 const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc',
@@ -449,26 +461,54 @@ const buildUsageListParams = (page: number, pageSize: number): UsageQueryParams 
   sort_order: sortState.sort_order,
 })
 
-const loadLogs = async () => {
+const loadLogs = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : 1
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
-    const res = await usageAPI.query(buildUsageListParams(pagination.page, pagination.page_size), {
+    const res = await usageAPI.query(buildUsageListParams(targetPage, pagination.page_size), {
       signal: controller.signal,
     })
     if (!controller.signal.aborted) {
-      usageLogs.value = res.items
+      const incoming = res.items || []
+      if (append) {
+        if (incoming.length === 0) {
+          noMoreFromEmptyBatch.value = true
+        } else {
+          usageLogs.value = mergePaginatedItems(usageLogs.value, incoming)
+          pagination.page = targetPage
+        }
+      } else {
+        usageLogs.value = incoming
+        pagination.page = targetPage
+      }
       pagination.total = res.total
+      pagination.pages = res.pages
     }
   } catch (error: any) {
     if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
       appStore.showError(t('usage.failedToLoad'))
     }
   } finally {
-    if (abortController === controller) loading.value = false
+    if (abortController === controller) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+const handleLoadMore = () => {
+  void loadLogs({ append: true })
 }
 
 const loadStats = async () => {
@@ -591,17 +631,6 @@ const onDateRangeChange = (range: { startDate: string; endDate: string; preset: 
   filters.value.end_date = range.endDate
   granularity.value = getGranularityForRange(range.startDate, range.endDate)
   applyFilters()
-}
-
-const handlePageChange = (page: number) => {
-  pagination.page = page
-  void loadLogs()
-}
-
-const handlePageSizeChange = (pageSize: number) => {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  void loadLogs()
 }
 
 const handleSort = (key: string, order: 'asc' | 'desc') => {
@@ -869,22 +898,34 @@ const loadFilterOptions = async () => {
 
 const resetErrorRows = () => {
   errorPage.value = 1
+  errorPages.value = 0
+  errorNoMoreFromEmptyBatch.value = false
   if (activeTab.value === 'errors') {
     void loadErrors()
   } else {
     ++errorReqSeq
     errorLoading.value = false
+    errorLoadingMore.value = false
     errorRows.value = []
     errorTotal.value = 0
   }
 }
 
-const loadErrors = async () => {
+const loadErrors = async (options?: { append?: boolean }) => {
+  const append = options?.append === true
+  if (append && (errorLoading.value || errorLoadingMore.value || !errorHasMore.value)) return
+
   const seq = ++errorReqSeq
-  errorLoading.value = true
+  const targetPage = append ? errorPage.value + 1 : 1
+  if (append) {
+    errorLoadingMore.value = true
+  } else {
+    errorNoMoreFromEmptyBatch.value = false
+    errorLoading.value = true
+  }
   try {
     const resp = await usageAPI.listMyErrorRequests({
-      page: errorPage.value,
+      page: targetPage,
       page_size: errorPageSize.value,
       start_date: startDate.value,
       end_date: endDate.value,
@@ -896,33 +937,44 @@ const loadErrors = async () => {
       sort_order: errorSortOrder.value,
     })
     if (seq !== errorReqSeq) return
-    errorRows.value = resp.items
+    const incoming = resp.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        errorNoMoreFromEmptyBatch.value = true
+      } else {
+        errorRows.value = mergePaginatedItems(errorRows.value, incoming)
+        errorPage.value = targetPage
+      }
+    } else {
+      errorRows.value = incoming
+      errorPage.value = targetPage
+    }
     errorTotal.value = resp.total
+    errorPages.value = resp.pages || 0
   } catch (error) {
     if (seq !== errorReqSeq) return
-    errorRows.value = []
-    errorTotal.value = 0
+    if (!append) {
+      errorRows.value = []
+      errorTotal.value = 0
+      errorPages.value = 0
+    }
     console.error('[UsageView] loadErrors failed:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    if (seq === errorReqSeq) errorLoading.value = false
+    if (seq === errorReqSeq) {
+      errorLoading.value = false
+      errorLoadingMore.value = false
+    }
   }
+}
+
+const handleLoadMoreErrors = () => {
+  void loadErrors({ append: true })
 }
 
 const onErrorSort = (sortBy: string, sortOrder: 'asc' | 'desc') => {
   errorSortBy.value = sortBy
   errorSortOrder.value = sortOrder
-  errorPage.value = 1
-  void loadErrors()
-}
-
-const onErrorPage = (page: number) => {
-  errorPage.value = page
-  void loadErrors()
-}
-
-const onErrorPageSize = (pageSize: number) => {
-  errorPageSize.value = pageSize
   errorPage.value = 1
   void loadErrors()
 }

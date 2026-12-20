@@ -1046,7 +1046,11 @@ export default {
     goToPage: '跳转到第 {page} 页',
     jumpTo: '跳转页',
     jumpPlaceholder: '页码',
-    jumpAction: '跳转'
+    jumpAction: '跳转',
+    loadingMore: '正在加载更多...',
+    loadMore: '加载更多',
+    loadedOfTotal: '已加载 {loaded} / {total} 条',
+    allLoaded: '已加载全部 {total} 条'
   },
 
   // Errors

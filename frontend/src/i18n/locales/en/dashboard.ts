@@ -1042,7 +1042,11 @@ export default {
     goToPage: 'Go to page {page}',
     jumpTo: 'Jump to',
     jumpPlaceholder: 'Page',
-    jumpAction: 'Go'
+    jumpAction: 'Go',
+    loadingMore: 'Loading more...',
+    loadMore: 'Load more',
+    loadedOfTotal: 'Loaded {loaded} of {total}',
+    allLoaded: 'All {total} loaded'
   },
 
   // Errors

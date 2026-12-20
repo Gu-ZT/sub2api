@@ -84,7 +84,16 @@
 
       <!-- Table -->
       <template #table>
-        <DataTable :columns="columns" :data="logs" :loading="loading" row-key="id">
+        <DataTable
+          :columns="columns"
+          :data="logs"
+          :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="total"
+          row-key="id"
+          @load-more="handleLoadMore"
+        >
           <template #cell-created_at="{ value }">
             <span class="whitespace-nowrap text-gray-600 dark:text-gray-300">{{ formatTime(value) }}</span>
           </template>
@@ -144,18 +153,6 @@
             </div>
           </template>
         </DataTable>
-      </template>
-
-      <!-- Pagination -->
-      <template #pagination>
-        <Pagination
-          v-if="total > 0"
-          :total="total"
-          :page="page"
-          :page-size="pageSize"
-          @update:page="onPageChange"
-          @update:pageSize="onPageSizeChange"
-        />
       </template>
     </TablePageLayout>
 
@@ -360,7 +357,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import type { Column } from '@/components/common/types'
-import Pagination from '@/components/common/Pagination.vue'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import Select from '@/components/common/Select.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -371,10 +368,16 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const logs = ref<AuditLog[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(page.value, 0, logs.value.length, total.value)
+)
 
 const filters = reactive({
   q: '',
@@ -534,17 +537,45 @@ function buildQuery() {
   }
 }
 
-async function fetchLogs() {
-  loading.value = true
+let activeRequestId = 0
+
+async function fetchLogs(options?: { append?: boolean }) {
+  const append = Boolean(options?.append)
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  const reqId = ++activeRequestId
+  const targetPage = append ? page.value + 1 : page.value
+  if (append) {
+    loadingMore.value = true
+  } else {
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
-    const res = await adminAPI.audit.list(buildQuery())
-    logs.value = res.items
+    const res = await adminAPI.audit.list({ ...buildQuery(), page: targetPage })
+    if (reqId !== activeRequestId) return
+    const incoming = res.items || []
+    if (append) {
+      logs.value = mergePaginatedItems(logs.value, incoming)
+      page.value = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      logs.value = incoming
+    }
     total.value = res.total
   } catch (err: any) {
+    if (reqId !== activeRequestId) return
     appStore.showError(err?.message || t('admin.audit.loadFailed'))
   } finally {
-    loading.value = false
+    if (reqId === activeRequestId) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+function handleLoadMore() {
+  fetchLogs({ append: true })
 }
 
 function search() {
@@ -564,17 +595,6 @@ function resetFilters() {
   customStartTime.value = ''
   customEndTime.value = ''
   search()
-}
-
-function onPageChange(p: number) {
-  page.value = p
-  fetchLogs()
-}
-
-function onPageSizeChange(ps: number) {
-  pageSize.value = ps
-  page.value = 1
-  fetchLogs()
 }
 
 // Detail dialog

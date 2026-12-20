@@ -42,7 +42,15 @@
       </div>
     </div>
 
-    <DataTable :columns="columns" :data="orders" :loading="loading">
+    <DataTable
+      :columns="columns"
+      :data="orders"
+      :loading="loading"
+      :loading-more="loadingMore"
+      :has-more="hasMore"
+      :total="total"
+      @load-more="emit('load-more')"
+    >
       <template #cell-id="{ value }">
         <span class="font-mono text-sm">#{{ value }}</span>
       </template>
@@ -124,15 +132,6 @@
         </div>
       </template>
     </DataTable>
-
-    <Pagination
-      v-if="total > 0"
-      :page="page"
-      :total="total"
-      :page-size="pageSize"
-      @update:page="emit('update:page', $event)"
-      @update:pageSize="emit('update:pageSize', $event)"
-    />
   </div>
 </template>
 
@@ -142,7 +141,6 @@ import { useI18n } from 'vue-i18n'
 import type { PaymentOrder } from '@/types/payment'
 import type { Column } from '@/components/common/types'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { statusBadgeClass, canRefund, formatOrderDateTime } from '@/components/payment/orderUtils'
@@ -153,8 +151,10 @@ const { t } = useI18n()
 defineProps<{
   orders: PaymentOrder[]
   loading: boolean
-  page: number
-  pageSize: number
+  loadingMore?: boolean
+  hasMore?: boolean
+  page?: number
+  pageSize?: number
   total: number
 }>()
 
@@ -164,6 +164,7 @@ const emit = defineEmits<{
   (e: 'retry', order: PaymentOrder): void
   (e: 'refund', order: PaymentOrder): void
   (e: 'refresh'): void
+  (e: 'load-more'): void
   (e: 'update:page', page: number): void
   (e: 'update:pageSize', size: number): void
   (e: 'filter', filters: { keyword?: string; status?: string; payment_type?: string; order_type?: string }): void

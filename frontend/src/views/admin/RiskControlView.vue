@@ -244,7 +244,7 @@
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.records') }}</h2>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.recordsHint') }}</p>
               </div>
-              <button type="button" class="btn btn-secondary inline-flex items-center gap-2" :disabled="logsLoading" @click="loadLogs">
+              <button type="button" class="btn btn-secondary inline-flex items-center gap-2" :disabled="logsLoading" @click="loadLogs()">
                 <Icon name="refresh" size="sm" :class="logsLoading ? 'animate-spin' : ''" />
                 {{ t('admin.riskControl.refresh') }}
               </button>
@@ -396,13 +396,13 @@
             </table>
           </div>
 
-          <Pagination
-            v-if="pagination.total > 0"
-            :page="pagination.page"
+          <InfiniteScrollFooter
+            :loading="logsLoading"
+            :loading-more="logsLoadingMore"
+            :has-more="hasMore"
+            :loaded-count="logs.length"
             :total="pagination.total"
-            :page-size="pagination.page_size"
-            @update:page="onPageChange"
-            @update:pageSize="onPageSizeChange"
+            @load-more="handleLoadMore"
           />
         </div>
       </template>
@@ -1197,7 +1197,8 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
-import Pagination from '@/components/common/Pagination.vue'
+import InfiniteScrollFooter from '@/components/common/InfiniteScrollFooter.vue'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import RiskControlExcludedAccountsSelector from '@/components/admin/RiskControlExcludedAccountsSelector.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
@@ -1395,6 +1396,14 @@ const pagination = reactive({
   total: 0,
   pages: 1,
 })
+const logsLoadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
+let logsReqSeq = 0
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(pagination.page, pagination.pages, logs.value.length, pagination.total)
+)
 
 const filters = reactive({
   result: '',
@@ -2011,11 +2020,21 @@ async function saveConfig() {
   }
 }
 
-async function loadLogs() {
-  logsLoading.value = true
+async function loadLogs(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (logsLoading.value || logsLoadingMore.value || !hasMore.value)) return
+
+  const seq = ++logsReqSeq
+  const targetPage = append ? pagination.page + 1 : 1
+  if (append) {
+    logsLoadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    logsLoading.value = true
+  }
   try {
     const params = {
-      page: pagination.page,
+      page: targetPage,
       page_size: pagination.page_size,
       result: filters.result || undefined,
       group_id: filters.group_id || undefined,
@@ -2025,16 +2044,35 @@ async function loadLogs() {
       to: normalizeDateTimeLocal(filters.to),
     }
     const result = await adminAPI.riskControl.listLogs(params)
-    logs.value = result.items
+    if (seq !== logsReqSeq) return
+    const incoming = result.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        logs.value = mergePaginatedItems(logs.value, incoming)
+        pagination.page = targetPage
+      }
+    } else {
+      logs.value = incoming
+      pagination.page = result.page || targetPage
+    }
     pagination.total = result.total
-    pagination.page = result.page
     pagination.page_size = result.page_size
     pagination.pages = result.pages
   } catch (err: unknown) {
+    if (seq !== logsReqSeq) return
     appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.logsFailed')))
   } finally {
-    logsLoading.value = false
+    if (seq === logsReqSeq) {
+      logsLoading.value = false
+      logsLoadingMore.value = false
+    }
   }
+}
+
+function handleLoadMore() {
+  void loadLogs({ append: true })
 }
 
 function canUnbanRow(row: ContentModerationLog): boolean {
@@ -2108,17 +2146,6 @@ function openSettings() {
 
 function reloadLogsFromFirstPage() {
   pagination.page = 1
-  void loadLogs()
-}
-
-function onPageChange(page: number) {
-  pagination.page = page
-  void loadLogs()
-}
-
-function onPageSizeChange(pageSize: number) {
-  pagination.page = 1
-  pagination.page_size = pageSize
   void loadLogs()
 }
 

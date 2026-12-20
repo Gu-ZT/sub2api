@@ -25,12 +25,11 @@ const mountView = () => shallowMount(ProxiesView, {
       },
       DataTable: {
         props: ['data'],
-        template: '<div data-test="rows">{{ data.map(row => row.name).join(",") }}</div>'
-      },
-      Pagination: {
-        props: ['page'],
-        emits: ['update:page'],
-        template: '<button data-test="page" @click="$emit(\'update:page\', 2)">{{ page }}</button>'
+        emits: ['loadMore'],
+        template: `<div>
+          <div data-test="rows">{{ data.map(row => row.name).join(",") }}</div>
+          <button data-test="load-more" @click="$emit('loadMore')">load more</button>
+        </div>`
       },
       Select: {
         props: ['modelValue', 'options', 'placeholder'],
@@ -68,7 +67,7 @@ describe('proxy list filter pagination', () => {
       await filter.setValue(initial)
       await flushPromises()
     }
-    await wrapper.get('[data-test="page"]').trigger('click')
+    await wrapper.get('[data-test="load-more"]').trigger('click')
     await flushPromises()
     expect(listProxies.mock.lastCall?.[0]).toBe(2)
     const [, pageSize, previousFilters] = listProxies.mock.lastCall!
@@ -85,21 +84,19 @@ describe('proxy list filter pagination', () => {
       1, pageSize, { ...previousFilters, [field]: value || undefined },
       { signal: expect.any(AbortSignal) }
     )
-    expect(wrapper.get('[data-test="page"]').text()).toBe('1')
     expect(wrapper.get('[data-test="rows"]').text()).toBe('matching-proxy')
   })
 
   it('keeps the current page when refreshing the same filter', async () => {
     wrapper = mountView()
     await flushPromises()
-    await wrapper.get('[data-test="page"]').trigger('click')
+    await wrapper.get('[data-test="load-more"]').trigger('click')
     await flushPromises()
 
     await wrapper.get('button[title="common.refresh"]').trigger('click')
     await flushPromises()
 
     expect(listProxies.mock.lastCall?.[0]).toBe(2)
-    expect(wrapper.get('[data-test="page"]').text()).toBe('2')
   })
 
   it('resets to page one and passes trimmed search query when searching by IP', async () => {
@@ -107,7 +104,7 @@ describe('proxy list filter pagination', () => {
     try {
       wrapper = mountView()
       await flushPromises()
-      await wrapper.get('[data-test="page"]').trigger('click')
+      await wrapper.get('[data-test="load-more"]').trigger('click')
       await flushPromises()
       expect(listProxies.mock.lastCall?.[0]).toBe(2)
 
@@ -128,7 +125,6 @@ describe('proxy list filter pagination', () => {
         expect.objectContaining({ search: '192.168.1.10' }),
         { signal: expect.any(AbortSignal) }
       )
-      expect(wrapper.get('[data-test="page"]').text()).toBe('1')
       expect(wrapper.get('[data-test="rows"]').text()).toBe('ip-matched-proxy')
 
       await searchInput.setValue('   ')

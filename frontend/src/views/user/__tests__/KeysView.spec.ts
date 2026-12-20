@@ -159,9 +159,10 @@ const TablePageLayoutStub = {
 const DataTableStub = {
   name: 'DataTable',
   props: { columns: Array, data: Array, selectedKeys: Array, selectable: Boolean, loading: Boolean },
-  emits: ['sort', 'update:selectedKeys'],
+  emits: ['sort', 'update:selectedKeys', 'loadMore'],
   template: `
     <div>
+      <button data-test="page-2" @click="$emit('loadMore')">Load More</button>
       <div data-test="columns">{{ columns.map((col) => col.key).join(',') }}</div>
       <div data-test="columns-meta">{{ JSON.stringify(columns.map((col) => ({ key: col.key, sortable: !!col.sortable }))) }}</div>
       <button data-test="sort-current-concurrency" @click="$emit('sort', 'current_concurrency', 'asc')">
@@ -465,15 +466,13 @@ describe('user KeysView column settings', () => {
     wrapper.unmount()
   })
 
-  it.each(['filter', 'page size', 'sort'])('clears selection on %s changes', async (change) => {
+  it.each(['filter', 'sort'])('clears selection on %s changes', async (change) => {
     const wrapper = await mountView()
     const table = wrapper.findComponent({ name: 'DataTable' })
     table.vm.$emit('update:selectedKeys', [1])
     await nextTick()
     if (change === 'filter') {
       wrapper.findComponent({ name: 'SearchInput' }).vm.$emit('search')
-    } else if (change === 'page size') {
-      await wrapper.get('[data-test="page-size-50"]').trigger('click')
     } else {
       table.vm.$emit('sort', 'created_at', 'asc')
     }
@@ -693,9 +692,6 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockResolvedValue([{ id: 42, name: 'OpenAI' }])
     const wrapper = await mountView()
 
-    await wrapper.get('[data-test="page-size-50"]').trigger('click')
-    await flushPromises()
-
     await wrapper.findComponent({ name: 'SearchInput' }).vm.$emit('update:modelValue', 'target')
     await wrapper.findComponent({ name: 'SearchInput' }).vm.$emit('search')
     await flushPromises()
@@ -721,7 +717,7 @@ describe('user KeysView column settings', () => {
     expect(table.props('selectedKeys')).toEqual([])
     expect(listKeys).toHaveBeenLastCalledWith(
       1,
-      50,
+      expect.any(Number),
       {
         search: 'target',
         status: 'active',

@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import Pagination from '@/components/common/Pagination.vue'
+import InfiniteScrollFooter from '@/components/common/InfiniteScrollFooter.vue'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores'
 import { opsAPI, type OpsRequestDetailsParams, type OpsRequestDetail } from '@/api/admin/ops'
@@ -41,11 +42,24 @@ const { copyToClipboard } = useClipboard()
 const isDesktopViewport = useMediaQuery('(min-width: 768px)')
 
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const items = ref<OpsRequestDetail[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(10)
+const pages = ref(0)
+const pageSize = ref(20)
 const accountNameById = ref<Map<number, string>>(new Map())
+let fetchSeq = 0
+
+const getDetailKey = (row: OpsRequestDetail): string =>
+  `${row.kind}:${row.error_id ?? ''}:${row.request_id || row.created_at}`
+
+const hasMore = computed(
+  () =>
+    !noMoreFromEmptyBatch.value &&
+    hasMorePages(page.value, pages.value, items.value.length, total.value)
+)
 
 const close = () => emit('update:modelValue', false)
 
@@ -73,13 +87,23 @@ function buildTimeParams(): Pick<OpsRequestDetailsParams, 'start_time' | 'end_ti
   }
 }
 
-const fetchData = async () => {
+const fetchData = async (options?: { append?: boolean }) => {
   if (!props.modelValue) return
-  loading.value = true
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+
+  const seq = ++fetchSeq
+  const targetPage = append ? page.value + 1 : 1
+  if (append) {
+    loadingMore.value = true
+  } else {
+    noMoreFromEmptyBatch.value = false
+    loading.value = true
+  }
   try {
     const params: OpsRequestDetailsParams = {
       ...buildTimeParams(),
-      page: page.value,
+      page: targetPage,
       page_size: pageSize.value,
       kind: props.preset.kind ?? 'all',
       sort: props.preset.sort ?? 'created_at_desc'
@@ -93,17 +117,41 @@ const fetchData = async () => {
     if (typeof props.preset.max_duration_ms === 'number') params.max_duration_ms = props.preset.max_duration_ms
 
     const res = await opsAPI.listRequestDetails(params)
-    items.value = res.items || []
+    if (seq !== fetchSeq) return
+    const incoming = res.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        noMoreFromEmptyBatch.value = true
+      } else {
+        items.value = mergePaginatedItems(items.value, incoming, getDetailKey)
+        page.value = targetPage
+      }
+    } else {
+      items.value = incoming
+      page.value = targetPage
+    }
     total.value = res.total || 0
+    pages.value = res.pages || 0
     refreshAccountNames()
   } catch (e: any) {
+    if (seq !== fetchSeq) return
     console.error('[OpsRequestDetailsModal] Failed to fetch request details', e)
     appStore.showError(e?.message || t('admin.ops.requestDetails.failedToLoad'))
-    items.value = []
-    total.value = 0
+    if (!append) {
+      items.value = []
+      total.value = 0
+      pages.value = 0
+    }
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+function handleLoadMore() {
+  void fetchData({ append: true })
 }
 
 watch(
@@ -112,7 +160,7 @@ watch(
     if (open) {
       if (props.resumeState) return
       page.value = 1
-      pageSize.value = 10
+      pageSize.value = 20
       fetchData()
     }
   }
@@ -134,17 +182,6 @@ watch(
     fetchData()
   }
 )
-
-function handlePageChange(next: number) {
-  page.value = next
-  fetchData()
-}
-
-function handlePageSizeChange(next: number) {
-  pageSize.value = next
-  page.value = 1
-  fetchData()
-}
 
 async function handleCopyRequestId(requestId: string) {
   const ok = await copyToClipboard(requestId, t('admin.ops.requestDetails.requestIdCopied'))
@@ -196,7 +233,7 @@ function accountLabel(row: OpsRequestDetail): string {
           <button
             type="button"
             class="btn btn-secondary btn-sm"
-            @click="fetchData"
+            @click="fetchData()"
           >
             {{ t('common.refresh') }}
           </button>
@@ -349,12 +386,13 @@ function accountLabel(row: OpsRequestDetail): string {
             </table>
             </div>
 
-            <Pagination
+            <InfiniteScrollFooter
+              :loading="loading"
+              :loading-more="loadingMore"
+              :has-more="hasMore"
+              :loaded-count="items.length"
               :total="total"
-              :page="page"
-              :page-size="pageSize"
-              @update:page="handlePageChange"
-              @update:pageSize="handlePageSizeChange"
+              @load-more="handleLoadMore"
             />
           </div>
         </div>

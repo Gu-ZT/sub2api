@@ -25,14 +25,14 @@
               :options="statusFilterOptions"
               :placeholder="t('admin.channels.allStatus', 'All Status')"
               class="w-40"
-              @change="loadChannels"
+              @change="loadChannels()"
             />
           </div>
 
           <!-- Right: Actions -->
           <div class="flex w-full flex-shrink-0 flex-wrap items-center justify-end gap-3 lg:w-auto">
             <button
-              @click="loadChannels"
+              @click="loadChannels()"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh', 'Refresh')"
@@ -52,10 +52,14 @@
           :columns="columns"
           :data="channels"
           :loading="loading"
+          :loading-more="loadingMore"
+          :has-more="hasMore"
+          :total="pagination.total"
           :server-side-sort="true"
           default-sort-key="created_at"
           default-sort-order="desc"
           @sort="handleSort"
+          @load-more="handleLoadMore"
         >
           <template #cell-name="{ value }">
             <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
@@ -124,17 +128,6 @@
             />
           </template>
         </DataTable>
-      </template>
-
-      <template #pagination>
-        <Pagination
-          v-if="pagination.total > 0"
-          :page="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.page_size"
-          @update:page="handlePageChange"
-          @update:pageSize="handlePageSizeChange"
-        />
       </template>
     </TablePageLayout>
 
@@ -680,7 +673,6 @@ import { listPlatformIds, supportsPricingModelSync } from '@/constants/platformC
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
-import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -690,6 +682,7 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import PricingEntryCard from '@/components/admin/channel/PricingEntryCard.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 
 const { t } = useI18n()
@@ -784,6 +777,8 @@ const codexVideoReadBridgeOptions = computed(() => [
 // ── State ──
 const channels = ref<Channel[]>([])
 const loading = ref(false)
+const loadingMore = ref(false)
+const noMoreFromEmptyBatch = ref(false)
 const searchQuery = ref('')
 const filters = reactive({ status: '' })
 const pagination = reactive({
@@ -791,6 +786,10 @@ const pagination = reactive({
   page_size: getPersistedPageSize(),
   total: 0
 })
+const hasMore = computed(() =>
+  !noMoreFromEmptyBatch.value
+  && hasMorePages(pagination.page, 0, channels.value.length, pagination.total)
+)
 const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc'
@@ -1366,14 +1365,22 @@ function apiToForm(channel: Channel): PlatformSection[] {
 }
 
 // ── Load data ──
-async function loadChannels() {
-  if (abortController) abortController.abort()
+async function loadChannels(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (loading.value || loadingMore.value || !hasMore.value)) return
+  if (!append) {
+    if (abortController) abortController.abort()
+    loadingMore.value = false
+    noMoreFromEmptyBatch.value = false
+  }
   const ctrl = new AbortController()
   abortController = ctrl
-  loading.value = true
+  const targetPage = append ? pagination.page + 1 : pagination.page
+  if (append) loadingMore.value = true
+  else loading.value = true
 
   try {
-    const response = await adminAPI.channels.list(pagination.page, pagination.page_size, {
+    const response = await adminAPI.channels.list(targetPage, pagination.page_size, {
       status: filters.status || undefined,
       search: searchQuery.value || undefined,
       sort_by: sortState.sort_by,
@@ -1381,7 +1388,14 @@ async function loadChannels() {
     }, { signal: ctrl.signal })
 
     if (ctrl.signal.aborted || abortController !== ctrl) return
-    channels.value = response.items || []
+    const incoming = response.items || []
+    if (append) {
+      channels.value = mergePaginatedItems(channels.value, incoming)
+      pagination.page = targetPage
+      if (incoming.length === 0) noMoreFromEmptyBatch.value = true
+    } else {
+      channels.value = incoming
+    }
     pagination.total = response.total
   } catch (error: unknown) {
     const e = error as { name?: string; code?: string }
@@ -1390,9 +1404,14 @@ async function loadChannels() {
   } finally {
     if (abortController === ctrl) {
       loading.value = false
+      loadingMore.value = false
       abortController = null
     }
   }
+}
+
+function handleLoadMore() {
+  loadChannels({ append: true })
 }
 
 async function loadGroups() {
@@ -1423,17 +1442,6 @@ function handleSearch() {
     pagination.page = 1
     loadChannels()
   }, 300)
-}
-
-function handlePageChange(page: number) {
-  pagination.page = page
-  loadChannels()
-}
-
-function handlePageSizeChange(pageSize: number) {
-  pagination.page_size = pageSize
-  pagination.page = 1
-  loadChannels()
 }
 
 function handleSort(key: string, order: 'asc' | 'desc') {

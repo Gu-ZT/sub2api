@@ -74,10 +74,13 @@
               :filters="filters"
               :selected-ids="selectedEventIds"
               :loading="loading.events"
+              :loading-more="loadingMoreEvents"
+              :has-more="hasMoreEvents"
               :error="loadErrors.events"
               @filters-change="handleFiltersChanged"
               @search="applyEventFilters"
               @selection="selectedEventIds = $event"
+              @load-more="handleLoadMoreEvents"
               @page="changePage"
               @page-size="changePageSize"
               @view="openEvent"
@@ -170,6 +173,7 @@ import type {
   PromptProbeResult,
 } from './types'
 import { buildUpdateRequest, cloneData, configToDraft, draftFingerprint, emptyEventFilters } from './viewModel'
+import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
 
 const { t, locale } = useI18n()
 const appStore = useAppStore()
@@ -184,6 +188,14 @@ const draft = ref<PromptAuditDraft | null>(null)
 const runtime = ref<PromptAuditRuntime | null>(null)
 const groups = ref<PromptAuditGroup[]>([])
 const events = reactive<PromptEventPage>({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
+const loadingMoreEvents = ref(false)
+const eventsNoMoreFromEmptyBatch = ref(false)
+let eventsReqSeq = 0
+const hasMoreEvents = computed(
+  () =>
+    !eventsNoMoreFromEmptyBatch.value &&
+    hasMorePages(events.page, events.pages, events.items.length, events.total)
+)
 const filters = ref<PromptEventFilters>(emptyEventFilters())
 const appliedFilters = ref<PromptEventFilters>(emptyEventFilters())
 const selectedEventIds = ref<number[]>([])
@@ -272,19 +284,49 @@ async function loadGroups() {
   catch (error) { loadErrors.groups = errorMessage(error, 'admin.promptAudit.errors.loadGroups') }
   finally { loading.groups = false }
 }
-async function loadEvents() {
-  loading.events = true
+async function loadEvents(options?: { append?: boolean }) {
+  const append = options?.append === true
+  if (append && (loading.events || loadingMoreEvents.value || !hasMoreEvents.value)) return
+
+  const seq = ++eventsReqSeq
+  const targetPage = append ? events.page + 1 : 1
+  if (append) {
+    loadingMoreEvents.value = true
+  } else {
+    eventsNoMoreFromEmptyBatch.value = false
+    loading.events = true
+  }
   loadErrors.events = ''
   try {
-    const result = await promptAuditAPI.listEvents(appliedFilters.value, events.page, events.page_size)
-    Object.assign(events, result)
-    selectedEventIds.value = []
+    const result = await promptAuditAPI.listEvents(appliedFilters.value, targetPage, events.page_size)
+    if (seq !== eventsReqSeq) return
+    const incoming = result.items || []
+    if (append) {
+      if (incoming.length === 0) {
+        eventsNoMoreFromEmptyBatch.value = true
+      } else {
+        events.items = mergePaginatedItems(events.items, incoming)
+        events.page = targetPage
+      }
+    } else {
+      events.items = incoming
+      events.page = result.page || targetPage
+      selectedEventIds.value = []
+    }
+    events.total = result.total
+    events.page_size = result.page_size
+    events.pages = result.pages
   } catch (error) {
+    if (seq !== eventsReqSeq) return
     loadErrors.events = errorMessage(error, 'admin.promptAudit.errors.loadEvents')
   } finally {
-    loading.events = false
+    if (seq === eventsReqSeq) {
+      loading.events = false
+      loadingMoreEvents.value = false
+    }
   }
 }
+function handleLoadMoreEvents() { void loadEvents({ append: true }) }
 async function loadInitial() {
   await Promise.allSettled([loadConfig(), loadRuntime(), loadGroups(), loadEvents()])
 }
