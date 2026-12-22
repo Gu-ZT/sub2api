@@ -1161,7 +1161,6 @@ const {
   hasMore,
   params,
   pagination,
-  load: baseLoad,
   loadMore: baseLoadMore,
   reload: baseReload,
   debouncedReload: baseDebouncedReload
@@ -1248,7 +1247,7 @@ const load = async (options: AccountLoadOptions = {}) => {
   resetAutoRefreshCache()
   pendingTodayStatsRefresh.value = false
   requestParams.lite = '1'
-  await baseLoad()
+  await baseReload()
   if (options.refreshTodayStats !== false) await refreshTodayStatsBatch()
 }
 
@@ -1334,6 +1333,7 @@ const applyUpstreamBillingRateSnapshots = async (
 const refreshUpstreamBillingRates = async (force = false) => {
   if (upstreamBillingRateRefreshing.value || loading.value || accounts.value.length === 0) return
   if (!force && (
+    pagination.page > 1 ||
     probingUpstreamBilling.size > 0 ||
     isAnyModalOpen.value ||
     menu.show ||

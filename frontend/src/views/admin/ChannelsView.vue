@@ -1375,7 +1375,7 @@ async function loadChannels(options?: { append?: boolean }) {
   }
   const ctrl = new AbortController()
   abortController = ctrl
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
   if (append) loadingMore.value = true
   else loading.value = true
 
@@ -1395,6 +1395,7 @@ async function loadChannels(options?: { append?: boolean }) {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       channels.value = incoming
+      pagination.page = targetPage
     }
     pagination.total = response.total
   } catch (error: unknown) {

@@ -533,11 +533,11 @@ describe('admin UsersView', () => {
     let refreshed = false
     listUsers.mockImplementation(async (page: number) => {
       const user = page === 2
-        ? createAdminUser({
-            id: 43,
-            email: refreshed ? 'refreshed-page-two@example.com' : 'page-two@example.com'
+        ? createAdminUser({ id: 43, email: 'page-two@example.com' })
+        : createAdminUser({
+            id: 42,
+            email: refreshed ? 'refreshed-page-one@example.com' : 'page-one@example.com'
           })
-        : createAdminUser({ id: 42, email: 'page-one@example.com' })
       return {
         items: [user],
         total: 2,
@@ -600,7 +600,7 @@ describe('admin UsersView', () => {
     await flushPromises()
 
     expect(listUsers.mock.calls.length).toBeGreaterThan(callsBeforeSuccess)
-    expect(wrapper.get('[data-test="row-order"]').text()).toBe('refreshed-page-two@example.com')
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('refreshed-page-one@example.com')
     expect(wrapper.find('[data-test="bulk-edit-limits"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('')
   })

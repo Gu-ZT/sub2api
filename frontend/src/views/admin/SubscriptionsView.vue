@@ -1145,7 +1145,7 @@ const loadSubscriptions = async (options?: { append?: boolean }) => {
   const requestController = new AbortController()
   abortController = requestController
   const { signal } = requestController
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
 
   if (append) loadingMore.value = true
   else loading.value = true
@@ -1173,6 +1173,7 @@ const loadSubscriptions = async (options?: { append?: boolean }) => {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       subscriptions.value = incoming
+      pagination.page = targetPage
       const visibleIds = new Set(incoming.map((subscription) => subscription.id))
       setSelectedIds(selectedIds.value.filter((id) => visibleIds.has(id)))
     }

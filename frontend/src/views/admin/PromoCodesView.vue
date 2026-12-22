@@ -527,7 +527,7 @@ const loadCodes = async (options?: { append?: boolean }) => {
   }
   const currentController = new AbortController()
   abortController = currentController
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
   if (append) loadingMore.value = true
   else loading.value = true
 
@@ -552,6 +552,7 @@ const loadCodes = async (options?: { append?: boolean }) => {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       codes.value = incoming
+      pagination.page = targetPage
     }
     pagination.total = response.total
   } catch (error: any) {
@@ -728,7 +729,7 @@ const loadUsages = async (options?: { append?: boolean }) => {
   if (!currentViewingCode.value) return
   const append = options?.append === true
   if (append && (usagesLoading.value || usagesLoadingMore.value || !usagesHasMore.value)) return
-  const targetPage = append ? usagesPage.value + 1 : usagesPage.value
+  const targetPage = append ? usagesPage.value + 1 : 1
   if (append) {
     usagesLoadingMore.value = true
   } else {
@@ -751,6 +752,7 @@ const loadUsages = async (options?: { append?: boolean }) => {
       if (incoming.length === 0) usagesNoMoreFromEmptyBatch.value = true
     } else {
       usages.value = incoming
+      usagesPage.value = targetPage
     }
     usagesTotal.value = response.total
   } catch (error: any) {

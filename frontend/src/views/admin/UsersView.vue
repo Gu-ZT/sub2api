@@ -1560,7 +1560,7 @@ const loadUsers = async (options?: { append?: boolean }) => {
   const currentAbortController = new AbortController()
   abortController = currentAbortController
   const { signal } = currentAbortController
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
   if (append) loadingMore.value = true
   else loading.value = true
   try {
@@ -1599,6 +1599,7 @@ const loadUsers = async (options?: { append?: boolean }) => {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       users.value = incoming
+      pagination.page = targetPage
       usageStats.value = {}
       userAttributeValues.value = {}
       platformQuotaStats.value = {}

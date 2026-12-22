@@ -5589,7 +5589,7 @@ const loadGroups = async (options?: { append?: boolean }) => {
   const currentController = new AbortController();
   abortController = currentController;
   const { signal } = currentController;
-  const targetPage = append ? pagination.page + 1 : pagination.page;
+  const targetPage = append ? pagination.page + 1 : 1;
   if (append) loadingMore.value = true;
   else loading.value = true;
   try {
@@ -5616,6 +5616,7 @@ const loadGroups = async (options?: { append?: boolean }) => {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true;
     } else {
       groups.value = incoming;
+      pagination.page = targetPage;
     }
     pagination.total = response.total;
     pagination.pages = response.pages;

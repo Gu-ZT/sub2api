@@ -87,7 +87,7 @@ describe('proxy list filter pagination', () => {
     expect(wrapper.get('[data-test="rows"]').text()).toBe('matching-proxy')
   })
 
-  it('keeps the current page when refreshing the same filter', async () => {
+  it('resets to page one when refreshing the same filter', async () => {
     wrapper = mountView()
     await flushPromises()
     await wrapper.get('[data-test="load-more"]').trigger('click')
@@ -96,7 +96,7 @@ describe('proxy list filter pagination', () => {
     await wrapper.get('button[title="common.refresh"]').trigger('click')
     await flushPromises()
 
-    expect(listProxies.mock.lastCall?.[0]).toBe(2)
+    expect(listProxies.mock.lastCall?.[0]).toBe(1)
   })
 
   it('resets to page one and passes trimmed search query when searching by IP', async () => {
