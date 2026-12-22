@@ -543,7 +543,7 @@ async function fetchLogs(options?: { append?: boolean }) {
   const append = Boolean(options?.append)
   if (append && (loading.value || loadingMore.value || !hasMore.value)) return
   const reqId = ++activeRequestId
-  const targetPage = append ? page.value + 1 : page.value
+  const targetPage = append ? page.value + 1 : 1
   if (append) {
     loadingMore.value = true
   } else {
@@ -561,6 +561,7 @@ async function fetchLogs(options?: { append?: boolean }) {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       logs.value = incoming
+      page.value = targetPage
     }
     total.value = res.total
   } catch (err: any) {

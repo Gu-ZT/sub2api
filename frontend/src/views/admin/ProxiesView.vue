@@ -1306,7 +1306,7 @@ const loadProxies = async (options?: { append?: boolean }) => {
   }
   const currentAbortController = new AbortController()
   abortController = currentAbortController
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
   if (append) {
     loadingMore.value = true
   } else {
@@ -1331,6 +1331,7 @@ const loadProxies = async (options?: { append?: boolean }) => {
       }
     } else {
       proxies.value = incoming
+      pagination.page = targetPage
     }
     pagination.total = response.total
     pagination.pages = response.pages

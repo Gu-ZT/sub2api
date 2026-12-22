@@ -357,7 +357,7 @@ async function loadAnnouncements(options?: { append?: boolean }) {
   const requestController = new AbortController()
   currentController = requestController
   const { signal } = requestController
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
 
   try {
     if (append) loadingMore.value = true
@@ -378,7 +378,7 @@ async function loadAnnouncements(options?: { append?: boolean }) {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       announcements.value = incoming
-      pagination.page = res.page
+      pagination.page = res.page || targetPage
     }
     pagination.total = res.total
     pagination.pages = res.pages

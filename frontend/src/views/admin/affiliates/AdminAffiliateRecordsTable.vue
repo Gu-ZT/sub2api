@@ -297,7 +297,7 @@ async function loadRecords(options?: { append?: boolean }) {
   const append = options?.append === true
   if (append && (loading.value || loadingMore.value || !hasMore.value)) return
   const reqId = ++activeRequestId
-  const targetPage = append ? pagination.page + 1 : pagination.page
+  const targetPage = append ? pagination.page + 1 : 1
   if (append) {
     loadingMore.value = true
   } else {
@@ -315,6 +315,7 @@ async function loadRecords(options?: { append?: boolean }) {
       if (incoming.length === 0) noMoreFromEmptyBatch.value = true
     } else {
       records.value = incoming
+      pagination.page = targetPage
     }
     pagination.total = res.total || 0
   } catch (error) {
