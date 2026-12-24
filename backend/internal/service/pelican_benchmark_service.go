@@ -289,6 +289,44 @@ func SelectWeightedAccounts(
 	return selected
 }
 
+// isPelicanEligibleAccount returns true only when an account is in normal healthy state:
+// active, schedulable, not expired, not rate-limited (global or model-level),
+// not overloaded, not temporarily unschedulable, and not quota-exceeded.
+func isPelicanEligibleAccount(ctx context.Context, acc *Account, modelID string, now time.Time) bool {
+	if acc == nil || acc.Status != StatusActive || !acc.Schedulable {
+		return false
+	}
+	if acc.ExpiresAt != nil && !now.Before(*acc.ExpiresAt) {
+		return false
+	}
+	if !acc.IsSchedulableForModelWithContext(ctx, modelID) {
+		return false
+	}
+	if snap := extractAccountUsageSnapshot(acc); snap != nil {
+		if isPelicanUsageWindowExhausted(snap.Window5hUsedPercent, snap.Window5hResetAt, now) {
+			return false
+		}
+		if isPelicanUsageWindowExhausted(snap.Window7dUsedPercent, snap.Window7dResetAt, now) {
+			return false
+		}
+	}
+	return true
+}
+
+func isPelicanUsageWindowExhausted(usedPercent *float64, resetAtStr string, now time.Time) bool {
+	if usedPercent == nil || *usedPercent < 100 {
+		return false
+	}
+	resetAtStr = strings.TrimSpace(resetAtStr)
+	if resetAtStr == "" {
+		return true
+	}
+	if resetAt, err := time.Parse(time.RFC3339, resetAtStr); err == nil {
+		return now.Before(resetAt)
+	}
+	return true
+}
+
 // ==================== Benchmark Execution ====================
 
 // RunGroupBenchmark runs one pelican benchmark round for a group.
@@ -307,10 +345,11 @@ func (s *PelicanBenchmarkService) RunGroupBenchmark(ctx context.Context, groupID
 		return nil, fmt.Errorf("list group accounts: %w", err)
 	}
 
+	now := time.Now()
 	eligible := make([]*Account, 0, len(accounts))
 	for i := range accounts {
 		acc := accounts[i]
-		if acc.Status == StatusActive && acc.Schedulable {
+		if isPelicanEligibleAccount(ctx, &acc, cfg.ModelID, now) {
 			a := acc
 			eligible = append(eligible, &a)
 		}
