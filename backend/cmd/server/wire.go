@@ -142,6 +142,7 @@ func provideCleanup(
 	backupSvc *service.BackupService,
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
+	pelicanBenchmarkRunner *service.PelicanBenchmarkRunner,
 	channelMonitorV2Aggregator *service.ChannelMonitorV2Aggregator,
 	quotaFlusher *service.UserPlatformQuotaUsageFlusher,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
@@ -196,6 +197,7 @@ func provideCleanup(
 		backupSvc,
 		paymentOrderExpiry,
 		channelMonitorRunner,
+		pelicanBenchmarkRunner,
 		channelMonitorV2Aggregator,
 		quotaFlusher,
 		upstreamBillingProbe,
@@ -252,6 +254,7 @@ func provideAppLifecycle(
 	backupSvc *service.BackupService,
 	paymentOrderExpiry *service.PaymentOrderExpiryService,
 	channelMonitorRunner *service.ChannelMonitorRunner,
+	pelicanBenchmarkRunner *service.PelicanBenchmarkRunner,
 	channelMonitorV2Aggregator *service.ChannelMonitorV2Aggregator,
 	quotaFlusher *service.UserPlatformQuotaUsageFlusher,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
@@ -404,6 +407,12 @@ func provideAppLifecycle(
 		{"ChannelMonitorRunner", func() error {
 			if channelMonitorRunner != nil {
 				channelMonitorRunner.Stop()
+			}
+			return nil
+		}},
+		{"PelicanBenchmarkRunner", func() error {
+			if pelicanBenchmarkRunner != nil {
+				pelicanBenchmarkRunner.Stop()
 			}
 			return nil
 		}},

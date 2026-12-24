@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"
@@ -843,6 +844,10 @@ func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo Sett
 	claude.SetCLIVersionResolver(func() string {
 		return svc.GetClaudeCodeClientVersion(context.Background())
 	})
+	// 发往上游的可配置标识字符串（默认 "sub2api"），解析器自带 60s TTL 缓存，热路径不触库。
+	upstreambrand.SetResolver(func() string {
+		return svc.GetUpstreamBrandTag(context.Background())
+	})
 	return svc
 }
 
@@ -1007,6 +1012,8 @@ var ProviderSet = wire.NewSet(
 	ProvideBalanceNotifyService,
 	ProvideChannelMonitorService,
 	ProvideChannelMonitorRunner,
+	NewPelicanBenchmarkService,
+	ProvidePelicanBenchmarkRunner,
 	NewChannelMonitorQuotaFetcher,
 	ProvideChannelMonitorV2Service,
 	ProvideChannelMonitorV2Aggregator,
@@ -1112,6 +1119,16 @@ func ProvideChannelMonitorV2Aggregator(repo ChannelMonitorV2Repository, db *sql.
 	}
 	aggregator.Start()
 	return aggregator
+}
+
+// ProvidePelicanBenchmarkRunner creates and starts the per-group jittered pelican runner.
+func ProvidePelicanBenchmarkRunner(svc *PelicanBenchmarkService) *PelicanBenchmarkRunner {
+	r := NewPelicanBenchmarkRunner(svc)
+	if svc != nil {
+		svc.SetScheduler(r)
+	}
+	r.Start()
+	return r
 }
 
 // ProvideClaudeResetCreditService wires the Claude reset query and, with the
