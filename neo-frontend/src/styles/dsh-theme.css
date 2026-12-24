@@ -171,7 +171,7 @@
   overflow-x: auto;
   overflow-y: auto;
   border-radius: calc(var(--radius, 0.5rem) * 2);
-  background: var(--surface);
+  background: var(--surface-secondary);
 }
 
 .neo-dsh-root .dsh-table-shell table {
@@ -192,6 +192,11 @@
   text-transform: none;
 }
 
+.neo-dsh-root .dsh-table-shell tbody {
+  background: transparent !important;
+  border-top: 0 !important;
+}
+
 .neo-dsh-root .dsh-table-shell tbody td {
   background: var(--surface);
   color: var(--foreground);
@@ -202,8 +207,61 @@
   transition: background-color 0.12s ease;
 }
 
+.neo-dsh-root .dsh-table-shell tbody tr:first-child td:first-child {
+  border-top-left-radius: calc(var(--radius, 0.5rem) * 2);
+}
+
+.neo-dsh-root .dsh-table-shell tbody tr:first-child td:first-child::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--radius, 0.5rem) * 2);
+  height: calc(var(--radius, 0.5rem) * 2);
+  pointer-events: none;
+  z-index: 2;
+  background: radial-gradient(
+    circle at 100% 100%,
+    transparent calc(var(--radius, 0.5rem) * 2 - 0.5px),
+    var(--surface-secondary) calc(var(--radius, 0.5rem) * 2)
+  );
+}
+
+.neo-dsh-root .dsh-table-shell tbody tr:first-child td:last-child {
+  border-top-right-radius: calc(var(--radius, 0.5rem) * 2);
+}
+
+.neo-dsh-root .dsh-table-shell tbody tr:first-child td:last-child::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: calc(var(--radius, 0.5rem) * 2);
+  height: calc(var(--radius, 0.5rem) * 2);
+  pointer-events: none;
+  z-index: 2;
+  background: radial-gradient(
+    circle at 0 100%,
+    transparent calc(var(--radius, 0.5rem) * 2 - 0.5px),
+    var(--surface-secondary) calc(var(--radius, 0.5rem) * 2)
+  );
+}
+
+.neo-dsh-root .dsh-table-shell tbody tr:first-child td:first-child:not(.sticky-col),
+.neo-dsh-root .dsh-table-shell tbody tr:first-child td:last-child:not(.sticky-col) {
+  position: relative;
+}
+
 .neo-dsh-root .dsh-table-shell tbody tr:last-child td {
   border-bottom: 0;
+}
+
+.neo-dsh-root .dsh-table-shell tbody tr:last-child td:first-child {
+  border-bottom-left-radius: calc(var(--radius, 0.5rem) * 2);
+}
+
+.neo-dsh-root .dsh-table-shell tbody tr:last-child td:last-child {
+  border-bottom-right-radius: calc(var(--radius, 0.5rem) * 2);
 }
 
 .neo-dsh-root .dsh-table-shell tbody tr:hover td {
