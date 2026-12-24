@@ -235,7 +235,7 @@ func (r *pelicanBenchmarkRepository) ListRecentResultsByGroup(
 	}
 	defer func() { _ = rows.Close() }()
 
-	var out []*service.PelicanTestResult
+	out := make([]*service.PelicanTestResult, 0)
 	for rows.Next() {
 		item := &service.PelicanTestResult{}
 		var usageRaw []byte

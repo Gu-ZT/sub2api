@@ -8898,8 +8898,16 @@
           <BackupSettings />
         </div>
 
+        <!-- Tab: Pelican Benchmark -->
+        <div v-show="activeTab === 'pelican'">
+          <PelicanJudgeSettingsCard v-if="activeTab === 'pelican'" />
+        </div>
+
         <!-- Save dock — sticky so long tabs never require scrolling to the end -->
-        <div v-show="activeTab !== 'backup'" class="settings-save-dock">
+        <div
+          v-show="activeTab !== 'backup' && activeTab !== 'pelican'"
+          class="settings-save-dock"
+        >
           <button
             type="submit"
             :disabled="saving || loadFailed"
@@ -9028,6 +9036,7 @@ import Toggle from "@/components/common/Toggle.vue";
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
+import PelicanJudgeSettingsCard from "@/components/admin/PelicanJudgeSettingsCard.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import {
@@ -9099,6 +9108,7 @@ type SettingsTab =
   | "gateway"
   | "payment"
   | "email"
+  | "pelican"
   | "backup";
 const activeTab = ref<SettingsTab>("general");
 const settingsTabs = [
@@ -9110,6 +9120,7 @@ const settingsTabs = [
   { key: "gateway" as SettingsTab, icon: "server" as const },
   { key: "payment" as SettingsTab, icon: "creditCard" as const },
   { key: "email" as SettingsTab, icon: "mail" as const },
+  { key: "pelican" as SettingsTab, icon: "beaker" as const },
   { key: "backup" as SettingsTab, icon: "database" as const },
 ];
 

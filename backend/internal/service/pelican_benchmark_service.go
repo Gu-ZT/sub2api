@@ -548,6 +548,9 @@ func (s *PelicanBenchmarkService) GetShowcase(ctx context.Context, isAdmin bool)
 			t := items[0].CreatedAt
 			lastUpdated = &t
 		}
+		if items == nil {
+			items = make([]*PelicanTestResult, 0)
+		}
 		groupsOut = append(groupsOut, &PelicanShowcaseGroup{
 			GroupID:       g.ID,
 			GroupName:     g.Name,
