@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 	"github.com/gin-gonic/gin"
 )
 
@@ -37,7 +38,7 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 
 	state := strings.TrimSpace(prompt)
 	if state == "" {
-		state = typeSafeTestDefaultState
+		state = upstreambrand.DisplayName() + " connection test"
 	}
 	model := firstNonEmpty(account.GetMappedModel(typesafe.JevLatestModel), typesafe.JevLatestModel)
 	payload, err := json.Marshal(map[string]any{

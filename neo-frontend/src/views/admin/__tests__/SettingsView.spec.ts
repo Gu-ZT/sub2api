@@ -478,6 +478,7 @@ const baseSettingsResponse = {
   rewrite_message_cache_control: false,
   enable_client_dateline_normalization: true,
   antigravity_user_agent_version: "",
+  upstream_brand_tag: "",
   openai_codex_user_agent: "",
   payment_enabled: true,
   payment_min_amount: 1,

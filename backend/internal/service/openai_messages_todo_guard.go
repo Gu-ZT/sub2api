@@ -1,16 +1,51 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 )
 
 const (
 	openAICompatClaudeCodeTodoGuardMarker = "<sub2api-claude-code-todo-guard>"
 	openAICompatClaudeCodeTodoGuardText   = openAICompatClaudeCodeTodoGuardMarker + "\nWhen using Claude Code todo or task tracking tools, keep the visible task list consistent. Do not send final or summary text while any item remains in_progress. Before finishing, asking the user to choose, or reporting a blocker, update the todo list so completed work is completed and deferred work is pending/open; leave an item in_progress only when active work will continue in the same turn.\n</sub2api-claude-code-todo-guard>"
 )
+
+func currentOpenAICompatClaudeCodeTodoGuardMarker() string {
+	return "<" + upstreambrand.Get() + "-claude-code-todo-guard>"
+}
+
+func currentOpenAICompatClaudeCodeTodoGuardText() string {
+	tag := upstreambrand.Get()
+	return "<" + tag + "-claude-code-todo-guard>\nWhen using Claude Code todo or task tracking tools, keep the visible task list consistent. Do not send final or summary text while any item remains in_progress. Before finishing, asking the user to choose, or reporting a blocker, update the todo list so completed work is completed and deferred work is pending/open; leave an item in_progress only when active work will continue in the same turn.\n</" + tag + "-claude-code-todo-guard>"
+}
+
+func bodyContainsOpenAICompatClaudeCodeTodoGuard(body []byte) bool {
+	marker := currentOpenAICompatClaudeCodeTodoGuardMarker()
+	if bytes.Contains(body, []byte(marker)) {
+		return true
+	}
+	return marker != openAICompatClaudeCodeTodoGuardMarker && bytes.Contains(body, []byte(openAICompatClaudeCodeTodoGuardMarker))
+}
+
+func inputContainsOpenAICompatClaudeCodeTodoGuard(input []any) bool {
+	marker := currentOpenAICompatClaudeCodeTodoGuardMarker()
+	if inputContainsText(input, marker) {
+		return true
+	}
+	return marker != openAICompatClaudeCodeTodoGuardMarker && inputContainsText(input, openAICompatClaudeCodeTodoGuardMarker)
+}
+
+func responsesInputItemsContainOpenAICompatClaudeCodeTodoGuard(items []apicompat.ResponsesInputItem) bool {
+	marker := currentOpenAICompatClaudeCodeTodoGuardMarker()
+	if responsesInputItemsContainText(items, marker) {
+		return true
+	}
+	return marker != openAICompatClaudeCodeTodoGuardMarker && responsesInputItemsContainText(items, openAICompatClaudeCodeTodoGuardMarker)
+}
 
 func appendOpenAICompatClaudeCodeTodoGuard(req *apicompat.ResponsesRequest) bool {
 	if req == nil || len(req.Input) == 0 {
@@ -21,13 +56,13 @@ func appendOpenAICompatClaudeCodeTodoGuard(req *apicompat.ResponsesRequest) bool
 	if err := json.Unmarshal(req.Input, &items); err != nil {
 		return false
 	}
-	if len(items) == 0 || responsesInputItemsContainText(items, openAICompatClaudeCodeTodoGuardMarker) {
+	if len(items) == 0 || responsesInputItemsContainOpenAICompatClaudeCodeTodoGuard(items) {
 		return false
 	}
 
 	content, err := json.Marshal([]apicompat.ResponsesContentPart{{
 		Type: "input_text",
-		Text: openAICompatClaudeCodeTodoGuardText,
+		Text: currentOpenAICompatClaudeCodeTodoGuardText(),
 	}})
 	if err != nil {
 		return false
@@ -62,7 +97,7 @@ func appendOpenAICompatClaudeCodeTodoGuardToRequestBody(reqBody map[string]any) 
 	}
 
 	input, ok := reqBody["input"].([]any)
-	if !ok || len(input) == 0 || inputContainsText(input, openAICompatClaudeCodeTodoGuardMarker) {
+	if !ok || len(input) == 0 || inputContainsOpenAICompatClaudeCodeTodoGuard(input) {
 		return false
 	}
 
@@ -72,7 +107,7 @@ func appendOpenAICompatClaudeCodeTodoGuardToRequestBody(reqBody map[string]any) 
 		"content": []any{
 			map[string]any{
 				"type": "input_text",
-				"text": openAICompatClaudeCodeTodoGuardText,
+				"text": currentOpenAICompatClaudeCodeTodoGuardText(),
 			},
 		},
 	}

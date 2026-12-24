@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -60,10 +61,14 @@ func aliasOpenAIOAuthReservedToolNames(reqBody map[string]any) (map[string]strin
 	return reverse, true, nil
 }
 
+func currentCodexPythonToolAlias() string {
+	return "python__" + upstreambrand.Get()
+}
+
 func aliasOpenAIOAuthReservedToolName(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if strings.EqualFold(trimmed, codexReservedPythonToolName) {
-		return codexPythonToolAlias
+		return currentCodexPythonToolAlias()
 	}
 	return name
 }
