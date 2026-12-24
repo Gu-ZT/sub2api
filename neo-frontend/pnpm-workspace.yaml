@@ -1,6 +1,0 @@
-allowBuilds:
-  esbuild: true
-  vue-demi: true
-
-overrides:
-  es-toolkit@<1.53.1: ^1.53.1
