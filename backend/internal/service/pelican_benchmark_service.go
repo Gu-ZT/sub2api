@@ -69,6 +69,10 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 		SettingKeyPelicanJudgePrompt,
 		SettingKeyPelicanRetentionPerGroup,
 		SettingKeyPelicanRetentionDays,
+		SettingKeyPelicanTestContextSize,
+		SettingKeyPelicanTestMaxOutputTokens,
+		SettingKeyPelicanJudgeContextSize,
+		SettingKeyPelicanJudgeMaxOutput,
 	}
 	values, err := s.settingRepo.GetMultiple(ctx, keys)
 	if err != nil {
@@ -82,6 +86,22 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 	if v, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyPelicanRetentionDays])); err == nil && v > 0 {
 		retDays = v
 	}
+	testContextSize := DefaultPelicanTestContextSize
+	if v, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyPelicanTestContextSize])); err == nil && v > 0 {
+		testContextSize = v
+	}
+	testMaxOutput := DefaultPelicanTestMaxOutputTokens
+	if v, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyPelicanTestMaxOutputTokens])); err == nil && v > 0 {
+		testMaxOutput = v
+	}
+	judgeContextSize := DefaultPelicanJudgeContextSize
+	if v, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyPelicanJudgeContextSize])); err == nil && v > 0 {
+		judgeContextSize = v
+	}
+	judgeMaxOutput := DefaultPelicanJudgeMaxOutputTokens
+	if v, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyPelicanJudgeMaxOutput])); err == nil && v > 0 {
+		judgeMaxOutput = v
+	}
 	apiKey := strings.TrimSpace(values[SettingKeyPelicanJudgeAPIKey])
 	testPrompt := strings.TrimSpace(values[SettingKeyPelicanTestPrompt])
 	if testPrompt == "" {
@@ -92,15 +112,19 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 		judgePrompt = DefaultPelicanJudgePrompt
 	}
 	return &PelicanJudgeConfig{
-		BaseURL:           strings.TrimSpace(values[SettingKeyPelicanJudgeBaseURL]),
-		APIKey:            apiKey,
-		APIKeyConfigured:  apiKey != "",
-		Model:             strings.TrimSpace(values[SettingKeyPelicanJudgeModel]),
-		ReferenceImage:    strings.TrimSpace(values[SettingKeyPelicanJudgeRefImage]),
-		TestPrompt:        testPrompt,
-		JudgePrompt:       judgePrompt,
-		RetentionPerGroup: retPerGroup,
-		RetentionDays:     retDays,
+		BaseURL:              strings.TrimSpace(values[SettingKeyPelicanJudgeBaseURL]),
+		APIKey:               apiKey,
+		APIKeyConfigured:     apiKey != "",
+		Model:                strings.TrimSpace(values[SettingKeyPelicanJudgeModel]),
+		ReferenceImage:       strings.TrimSpace(values[SettingKeyPelicanJudgeRefImage]),
+		TestPrompt:           testPrompt,
+		JudgePrompt:          judgePrompt,
+		RetentionPerGroup:    retPerGroup,
+		RetentionDays:        retDays,
+		TestContextSize:      testContextSize,
+		TestMaxOutputTokens:  testMaxOutput,
+		JudgeContextSize:     judgeContextSize,
+		JudgeMaxOutputTokens: judgeMaxOutput,
 	}, nil
 }
 
@@ -112,6 +136,16 @@ func (s *PelicanBenchmarkService) GetJudgeConfig(ctx context.Context) (*PelicanJ
 	}
 	cfg.APIKey = ""
 	return cfg, nil
+}
+
+func clampInt(v, minVal, maxVal int) int {
+	if v < minVal {
+		return minVal
+	}
+	if v > maxVal {
+		return maxVal
+	}
+	return v
 }
 
 // UpdateJudgeConfig persists updates to the global judge configuration.
@@ -142,18 +176,22 @@ func (s *PelicanBenchmarkService) UpdateJudgeConfig(ctx context.Context, req *Pe
 		updates[SettingKeyPelicanJudgePrompt] = strings.TrimSpace(*req.JudgePrompt)
 	}
 	if req.RetentionPerGroup != nil && *req.RetentionPerGroup > 0 {
-		n := *req.RetentionPerGroup
-		if n > 100 {
-			n = 100
-		}
-		updates[SettingKeyPelicanRetentionPerGroup] = strconv.Itoa(n)
+		updates[SettingKeyPelicanRetentionPerGroup] = strconv.Itoa(clampInt(*req.RetentionPerGroup, 1, 100))
 	}
 	if req.RetentionDays != nil && *req.RetentionDays > 0 {
-		d := *req.RetentionDays
-		if d > 90 {
-			d = 90
-		}
-		updates[SettingKeyPelicanRetentionDays] = strconv.Itoa(d)
+		updates[SettingKeyPelicanRetentionDays] = strconv.Itoa(clampInt(*req.RetentionDays, 1, 90))
+	}
+	if req.TestContextSize != nil && *req.TestContextSize > 0 {
+		updates[SettingKeyPelicanTestContextSize] = strconv.Itoa(clampInt(*req.TestContextSize, 1024, 2000000))
+	}
+	if req.TestMaxOutputTokens != nil && *req.TestMaxOutputTokens > 0 {
+		updates[SettingKeyPelicanTestMaxOutputTokens] = strconv.Itoa(clampInt(*req.TestMaxOutputTokens, 256, 131072))
+	}
+	if req.JudgeContextSize != nil && *req.JudgeContextSize > 0 {
+		updates[SettingKeyPelicanJudgeContextSize] = strconv.Itoa(clampInt(*req.JudgeContextSize, 1024, 2000000))
+	}
+	if req.JudgeMaxOutputTokens != nil && *req.JudgeMaxOutputTokens > 0 {
+		updates[SettingKeyPelicanJudgeMaxOutput] = strconv.Itoa(clampInt(*req.JudgeMaxOutputTokens, 128, 65536))
 	}
 	if len(updates) > 0 {
 		if err := s.settingRepo.SetMultiple(ctx, updates); err != nil {
@@ -401,10 +439,28 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 	}
 
 	prompt := DefaultPelicanPrompt
-	if judgeCfg != nil && strings.TrimSpace(judgeCfg.TestPrompt) != "" {
-		prompt = strings.TrimSpace(judgeCfg.TestPrompt)
+	testMaxOutput := DefaultPelicanTestMaxOutputTokens
+	testContextSize := DefaultPelicanTestContextSize
+	if judgeCfg != nil {
+		if strings.TrimSpace(judgeCfg.TestPrompt) != "" {
+			prompt = strings.TrimSpace(judgeCfg.TestPrompt)
+		}
+		if judgeCfg.TestMaxOutputTokens > 0 {
+			testMaxOutput = judgeCfg.TestMaxOutputTokens
+		}
+		if judgeCfg.TestContextSize > 0 {
+			testContextSize = judgeCfg.TestContextSize
+		}
 	}
-	rawText, resolvedModel, inputTok, outputTok, testErr := s.invokeAccountForSVG(ctx, acc.ID, cfg.ModelID, prompt)
+	if maxPromptChars := testContextSize * 2; maxPromptChars > 0 && len(prompt) > maxPromptChars {
+		prompt = prompt[:maxPromptChars]
+	}
+
+	testOpts := AccountTestOptions{
+		MaxOutputTokens: testMaxOutput,
+		ReasoningEffort: cfg.ReasoningEffort,
+	}
+	rawText, resolvedModel, inputTok, outputTok, testErr := s.invokeAccountForSVG(ctx, acc.ID, cfg.ModelID, prompt, testOpts)
 	result.DurationMs = int(time.Since(start).Milliseconds())
 	if resolvedModel != "" {
 		result.ModelID = resolvedModel
@@ -438,12 +494,25 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 
 	svg := ExtractSVG(rawText)
 	result.SVGContent = svg
-	if svg != "" {
-		if pngDataURL, err := RenderSVGToPNGDataURL(svg, 800, 600); err == nil {
-			result.ScreenshotDataURL = pngDataURL
-		} else {
-			slog.Warn("pelican: svg rasterization failed", "account_id", acc.ID, "error", err)
+	if svg == "" {
+		// Never invoke the judge model without a candidate SVG/screenshot, otherwise the
+		// reference image alone would be mistaken for the candidate output.
+		preview := strings.TrimSpace(rawText)
+		if len(preview) > 200 {
+			preview = preview[:200] + "..."
 		}
+		if preview != "" {
+			result.Reason = "待测模型未输出有效 SVG 内容（原始输出预览：" + preview + "）"
+		} else {
+			result.Reason = "待测模型未输出有效 SVG 内容（输出为空）"
+		}
+		return result
+	}
+
+	if pngDataURL, err := RenderSVGToPNGDataURL(svg, 800, 600); err == nil {
+		result.ScreenshotDataURL = pngDataURL
+	} else {
+		slog.Warn("pelican: svg rasterization failed", "account_id", acc.ID, "error", err)
 	}
 
 	// Evaluate with judge model if configured.
@@ -460,11 +529,7 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 			}
 		}
 	} else {
-		if svg == "" {
-			result.Reason = "模型未返回有效 SVG 内容（未配置裁判模型）"
-		} else {
-			result.Reason = "已生成 SVG（未配置全局裁判模型，跳过自动判定）"
-		}
+		result.Reason = "已生成 SVG（未配置全局裁判模型，跳过自动判定）"
 	}
 
 	return result
@@ -475,6 +540,7 @@ func (s *PelicanBenchmarkService) invokeAccountForSVG(
 	accountID int64,
 	modelID string,
 	prompt string,
+	opts AccountTestOptions,
 ) (text string, resolvedModel string, inputTokens int, outputTokens int, err error) {
 	if s.accountTestService == nil {
 		return "", modelID, 0, 0, fmt.Errorf("account test service unavailable")
@@ -484,7 +550,7 @@ func (s *PelicanBenchmarkService) invokeAccountForSVG(
 	req := httptest.NewRequest(http.MethodPost, "/internal/pelican-test", nil).WithContext(ctx)
 	ginCtx.Request = req
 
-	if callErr := s.accountTestService.TestAccountConnection(ginCtx, accountID, modelID, prompt, ""); callErr != nil {
+	if callErr := s.accountTestService.TestAccountConnection(ginCtx, accountID, modelID, prompt, "", opts); callErr != nil {
 		return "", modelID, 0, 0, callErr
 	}
 

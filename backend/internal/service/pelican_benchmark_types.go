@@ -17,47 +17,63 @@ const (
 当作品严重降智、完全不像鹈鹕骑自行车、图像空白或明显损坏时将 disable 设为 true，否则设为 false。`
 
 	// Pelican global settings keys persisted in settings table.
-	SettingKeyPelicanJudgeBaseURL      = "pelican_judge_base_url"
-	SettingKeyPelicanJudgeAPIKey       = "pelican_judge_api_key"
-	SettingKeyPelicanJudgeModel        = "pelican_judge_model"
-	SettingKeyPelicanJudgeRefImage     = "pelican_judge_reference_image"
-	SettingKeyPelicanTestPrompt        = "pelican_test_prompt"
-	SettingKeyPelicanJudgePrompt       = "pelican_judge_prompt"
-	SettingKeyPelicanRetentionPerGroup = "pelican_retention_per_group"
-	SettingKeyPelicanRetentionDays     = "pelican_retention_days"
+	SettingKeyPelicanJudgeBaseURL        = "pelican_judge_base_url"
+	SettingKeyPelicanJudgeAPIKey         = "pelican_judge_api_key"
+	SettingKeyPelicanJudgeModel          = "pelican_judge_model"
+	SettingKeyPelicanJudgeRefImage       = "pelican_judge_reference_image"
+	SettingKeyPelicanTestPrompt          = "pelican_test_prompt"
+	SettingKeyPelicanJudgePrompt         = "pelican_judge_prompt"
+	SettingKeyPelicanRetentionPerGroup   = "pelican_retention_per_group"
+	SettingKeyPelicanRetentionDays       = "pelican_retention_days"
+	SettingKeyPelicanTestContextSize     = "pelican_test_context_size"
+	SettingKeyPelicanTestMaxOutputTokens = "pelican_test_max_output_tokens"
+	SettingKeyPelicanJudgeContextSize    = "pelican_judge_context_size"
+	SettingKeyPelicanJudgeMaxOutput      = "pelican_judge_max_output_tokens"
 
-	DefaultPelicanRetentionPerGroup = 20
-	DefaultPelicanRetentionDays     = 7
-	DefaultPelicanIntervalMinutes   = 120
-	DefaultPelicanJitterPercent     = 20
-	DefaultPelicanSampleCount       = 2
-	PelicanJudgeMaxContextChars     = 128000
-	PelicanJudgeMaxOutputTokens     = 2048
+	DefaultPelicanRetentionPerGroup     = 20
+	DefaultPelicanRetentionDays         = 7
+	DefaultPelicanIntervalMinutes       = 120
+	DefaultPelicanJitterPercent         = 20
+	DefaultPelicanSampleCount           = 2
+	DefaultPelicanTestContextSize       = 32768
+	DefaultPelicanTestMaxOutputTokens   = 8192
+	DefaultPelicanJudgeContextSize      = 128000
+	DefaultPelicanJudgeMaxOutputTokens  = 2048
+	PelicanJudgeMaxContextChars         = DefaultPelicanJudgeContextSize
+	PelicanJudgeMaxOutputTokens         = DefaultPelicanJudgeMaxOutputTokens
 )
 
 // PelicanJudgeConfig holds the global judge model configuration (OpenAI Responses API).
 type PelicanJudgeConfig struct {
-	BaseURL           string `json:"base_url"`
-	APIKey            string `json:"api_key,omitempty"`
-	APIKeyConfigured  bool   `json:"api_key_configured"`
-	Model             string `json:"model"`
-	ReferenceImage    string `json:"reference_image"`
-	TestPrompt        string `json:"test_prompt"`
-	JudgePrompt       string `json:"judge_prompt"`
-	RetentionPerGroup int    `json:"retention_per_group"`
-	RetentionDays     int    `json:"retention_days"`
+	BaseURL              string `json:"base_url"`
+	APIKey               string `json:"api_key,omitempty"`
+	APIKeyConfigured     bool   `json:"api_key_configured"`
+	Model                string `json:"model"`
+	ReferenceImage       string `json:"reference_image"`
+	TestPrompt           string `json:"test_prompt"`
+	JudgePrompt          string `json:"judge_prompt"`
+	RetentionPerGroup    int    `json:"retention_per_group"`
+	RetentionDays        int    `json:"retention_days"`
+	TestContextSize      int    `json:"test_context_size"`
+	TestMaxOutputTokens  int    `json:"test_max_output_tokens"`
+	JudgeContextSize     int    `json:"judge_context_size"`
+	JudgeMaxOutputTokens int    `json:"judge_max_output_tokens"`
 }
 
 // PelicanJudgeConfigUpdate is the admin update payload for global judge config.
 type PelicanJudgeConfigUpdate struct {
-	BaseURL           *string `json:"base_url"`
-	APIKey            *string `json:"api_key"`
-	Model             *string `json:"model"`
-	ReferenceImage    *string `json:"reference_image"`
-	TestPrompt        *string `json:"test_prompt"`
-	JudgePrompt       *string `json:"judge_prompt"`
-	RetentionPerGroup *int    `json:"retention_per_group"`
-	RetentionDays     *int    `json:"retention_days"`
+	BaseURL              *string `json:"base_url"`
+	APIKey               *string `json:"api_key"`
+	Model                *string `json:"model"`
+	ReferenceImage       *string `json:"reference_image"`
+	TestPrompt           *string `json:"test_prompt"`
+	JudgePrompt          *string `json:"judge_prompt"`
+	RetentionPerGroup    *int    `json:"retention_per_group"`
+	RetentionDays        *int    `json:"retention_days"`
+	TestContextSize      *int    `json:"test_context_size"`
+	TestMaxOutputTokens  *int    `json:"test_max_output_tokens"`
+	JudgeContextSize     *int    `json:"judge_context_size"`
+	JudgeMaxOutputTokens *int    `json:"judge_max_output_tokens"`
 }
 
 // PelicanGroupConfig controls scheduled pelican benchmarks for a single group.

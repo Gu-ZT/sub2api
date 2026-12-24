@@ -69,8 +69,27 @@ type TestEvent struct {
 // AccountTestOptions carries optional media for admin connectivity tests.
 // ImageDataURL / AudioDataURL are full data URLs (data:<mime>;base64,...).
 type AccountTestOptions struct {
-	ImageDataURL string
-	AudioDataURL string
+	ImageDataURL    string
+	AudioDataURL    string
+	MaxOutputTokens int
+	ReasoningEffort string
+	Prompt          string
+}
+
+type accountTestOptionsCtxKey struct{}
+
+func withAccountTestOptions(ctx context.Context, opts AccountTestOptions) context.Context {
+	return context.WithValue(ctx, accountTestOptionsCtxKey{}, opts)
+}
+
+func accountTestOptionsFromContext(ctx context.Context) AccountTestOptions {
+	if ctx == nil {
+		return AccountTestOptions{}
+	}
+	if opts, ok := ctx.Value(accountTestOptionsCtxKey{}).(AccountTestOptions); ok {
+		return opts
+	}
+	return AccountTestOptions{}
 }
 
 func firstAccountTestOptions(opts []AccountTestOptions) AccountTestOptions {
@@ -285,9 +304,25 @@ func generateSessionString() (string, error) {
 
 // createTestPayload creates a Claude Code style test request payload
 func createTestPayload(modelID string) (map[string]any, error) {
+	return createTestPayloadWithOptions(modelID, "", AccountTestOptions{})
+}
+
+func createTestPayloadWithOptions(modelID string, prompt string, opts AccountTestOptions) (map[string]any, error) {
 	sessionID, err := generateSessionString()
 	if err != nil {
 		return nil, err
+	}
+
+	userText := strings.TrimSpace(prompt)
+	if userText == "" {
+		userText = strings.TrimSpace(opts.Prompt)
+	}
+	if userText == "" {
+		userText = "hi"
+	}
+	maxTokens := 1024
+	if opts.MaxOutputTokens > 0 {
+		maxTokens = opts.MaxOutputTokens
 	}
 
 	payload := map[string]any{
@@ -298,7 +333,7 @@ func createTestPayload(modelID string) (map[string]any, error) {
 				"content": []map[string]any{
 					{
 						"type": "text",
-						"text": "hi",
+						"text": userText,
 						"cache_control": map[string]string{
 							"type": "ephemeral",
 						},
@@ -318,7 +353,7 @@ func createTestPayload(modelID string) (map[string]any, error) {
 		"metadata": map[string]string{
 			"user_id": sessionID,
 		},
-		"max_tokens": 1024,
+		"max_tokens": maxTokens,
 		"stream":     true,
 	}
 	if !claude.RejectsTemperature(modelID) {
@@ -352,15 +387,30 @@ func shouldUseStandardAnthropicAPIKeyProbe(account *Account) bool {
 }
 
 func createClaudeAccountTestPayload(account *Account, modelID string) (map[string]any, error) {
+	return createClaudeAccountTestPayloadWithOptions(account, modelID, "", AccountTestOptions{})
+}
+
+func createClaudeAccountTestPayloadWithOptions(account *Account, modelID string, prompt string, opts AccountTestOptions) (map[string]any, error) {
 	if shouldUseStandardAnthropicAPIKeyProbe(account) {
+		userText := strings.TrimSpace(prompt)
+		if userText == "" {
+			userText = strings.TrimSpace(opts.Prompt)
+		}
+		if userText == "" {
+			userText = "hi"
+		}
+		maxTokens := 128
+		if opts.MaxOutputTokens > 0 {
+			maxTokens = opts.MaxOutputTokens
+		}
 		return map[string]any{
 			"model":      modelID,
-			"messages":   []map[string]any{{"role": "user", "content": "hi"}},
-			"max_tokens": 128,
+			"messages":   []map[string]any{{"role": "user", "content": userText}},
+			"max_tokens": maxTokens,
 			"stream":     true,
 		}, nil
 	}
-	return createTestPayload(modelID)
+	return createTestPayloadWithOptions(modelID, prompt, opts)
 }
 
 func (s *AccountTestService) applyClaudeAccountTestHeaders(req *http.Request, account *Account, authToken, requestModel string) error {
@@ -419,8 +469,14 @@ func (s *AccountTestService) applyClaudeAccountTestHeaders(req *http.Request, ac
 // opts is optional media (image/audio data URLs for real generation / STT).
 func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string, opts ...AccountTestOptions) error {
 	initAccountTestLogger(c, accountID, modelID, mode)
-	ctx := c.Request.Context()
 	testOpts := firstAccountTestOptions(opts)
+	if strings.TrimSpace(prompt) != "" && strings.TrimSpace(testOpts.Prompt) == "" {
+		testOpts.Prompt = strings.TrimSpace(prompt)
+	}
+	if c != nil && c.Request != nil {
+		c.Request = c.Request.WithContext(withAccountTestOptions(c.Request.Context(), testOpts))
+	}
+	ctx := c.Request.Context()
 
 	// Get account
 	account, err := s.accountRepo.GetByID(ctx, accountID)
@@ -666,7 +722,7 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 
-	payload, err := createClaudeAccountTestPayload(account, testModelID)
+	payload, err := createClaudeAccountTestPayloadWithOptions(account, testModelID, "", accountTestOptionsFromContext(ctx))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}
@@ -725,7 +781,7 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 
-	payload, err := createTestPayload(testModelID)
+	payload, err := createTestPayloadWithOptions(testModelID, "", accountTestOptionsFromContext(ctx))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create test payload")
 	}
@@ -986,7 +1042,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// A standard Platform API connectivity test must not identify as Codex:
 	// an organization can have Responses access without Codex API-key access.
 	officialAPIKey := credentialAccount.IsOpenAIApiKey() && isOfficialOpenAIModelsBaseURL(apiURL)
-	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth)
+	payload := createOpenAITestPayloadWithOptions(upstreamTestModelID, isOAuth, prompt, accountTestOptionsFromContext(ctx))
 	if officialAPIKey {
 		delete(payload, "instructions")
 	}
@@ -2231,7 +2287,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 
-	payload := createOpenAIChatCompletionsTestPayload(testModelID, prompt)
+	payload := createOpenAIChatCompletionsTestPayloadWithOptions(testModelID, prompt, accountTestOptionsFromContext(c.Request.Context()))
 	payloadBytes, _ := json.Marshal(payload)
 
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
@@ -2517,7 +2573,7 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 	c.Writer.Flush()
 
 	// Create test payload (Gemini format)
-	payload := createGeminiTestPayload(testModelID, prompt)
+	payload := createGeminiTestPayloadWithOptions(testModelID, prompt, accountTestOptionsFromContext(c.Request.Context()))
 
 	// Build request based on account type
 	var req *http.Request
@@ -2749,6 +2805,10 @@ func (s *AccountTestService) buildCodeAssistRequest(ctx context.Context, accessT
 // createGeminiTestPayload creates a minimal test payload for Gemini API.
 // Image models use the image-generation path so the frontend can preview the returned image.
 func createGeminiTestPayload(modelID string, prompt string) []byte {
+	return createGeminiTestPayloadWithOptions(modelID, prompt, AccountTestOptions{})
+}
+
+func createGeminiTestPayloadWithOptions(modelID string, prompt string, opts AccountTestOptions) []byte {
 	if isImageGenerationModel(modelID) {
 		imagePrompt := strings.TrimSpace(prompt)
 		if imagePrompt == "" {
@@ -2794,6 +2854,11 @@ func createGeminiTestPayload(modelID string, prompt string) []byte {
 				{"text": "You are a helpful AI assistant."},
 			},
 		},
+	}
+	if opts.MaxOutputTokens > 0 {
+		payload["generationConfig"] = map[string]any{
+			"maxOutputTokens": opts.MaxOutputTokens,
+		}
 	}
 	bytes, _ := json.Marshal(payload)
 	return bytes
@@ -2882,6 +2947,18 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 // createOpenAITestPayload creates a test payload for OpenAI Responses API
 func createOpenAITestPayload(modelID string, isOAuth bool) map[string]any {
+	return createOpenAITestPayloadWithOptions(modelID, isOAuth, "", AccountTestOptions{})
+}
+
+func createOpenAITestPayloadWithOptions(modelID string, isOAuth bool, prompt string, opts AccountTestOptions) map[string]any {
+	testPrompt := strings.TrimSpace(prompt)
+	if testPrompt == "" {
+		testPrompt = strings.TrimSpace(opts.Prompt)
+	}
+	if testPrompt == "" {
+		testPrompt = "hi"
+	}
+
 	payload := map[string]any{
 		"model": modelID,
 		"input": []map[string]any{
@@ -2890,12 +2967,21 @@ func createOpenAITestPayload(modelID string, isOAuth bool) map[string]any {
 				"content": []map[string]any{
 					{
 						"type": "input_text",
-						"text": "hi",
+						"text": testPrompt,
 					},
 				},
 			},
 		},
 		"stream": true,
+	}
+
+	if opts.MaxOutputTokens > 0 {
+		payload["max_output_tokens"] = opts.MaxOutputTokens
+	}
+	if effort := strings.TrimSpace(opts.ReasoningEffort); effort != "" {
+		payload["reasoning"] = map[string]any{
+			"effort": effort,
+		}
 	}
 
 	// OAuth accounts using ChatGPT internal API require store: false
@@ -2910,12 +2996,19 @@ func createOpenAITestPayload(modelID string, isOAuth bool) map[string]any {
 }
 
 func createOpenAIChatCompletionsTestPayload(modelID string, prompt string) map[string]any {
+	return createOpenAIChatCompletionsTestPayloadWithOptions(modelID, prompt, AccountTestOptions{})
+}
+
+func createOpenAIChatCompletionsTestPayloadWithOptions(modelID string, prompt string, opts AccountTestOptions) map[string]any {
 	testPrompt := strings.TrimSpace(prompt)
+	if testPrompt == "" {
+		testPrompt = strings.TrimSpace(opts.Prompt)
+	}
 	if testPrompt == "" {
 		testPrompt = "hi"
 	}
 
-	return map[string]any{
+	payload := map[string]any{
 		"model": modelID,
 		"messages": []map[string]any{
 			{
@@ -2925,6 +3018,10 @@ func createOpenAIChatCompletionsTestPayload(modelID string, prompt string) map[s
 		},
 		"stream": true,
 	}
+	if opts.MaxOutputTokens > 0 {
+		payload["max_tokens"] = opts.MaxOutputTokens
+	}
+	return payload
 }
 
 // processClaudeStream processes the SSE stream from Claude API
