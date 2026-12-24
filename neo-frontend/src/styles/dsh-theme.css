@@ -1,0 +1,59 @@
+/* ============================================================================
+ * Neo-Frontend HeroUI / DSH UI Theme Integration Layer
+ * Harmonizes @dsh-plugin/dsh-ui-components-vue tokens with Sub2API layout & legacy classes
+ * ============================================================================ */
+
+.neo-dsh-root {
+  min-height: 100vh;
+  --dsh-accent: #14b8a6;
+  --dsh-accent-foreground: #ffffff;
+  --dsh-focus: rgba(20, 184, 166, 0.35);
+  --dsh-radius: 12px;
+  --dsh-radius-lg: 16px;
+}
+
+.dark .neo-dsh-root {
+  --dsh-accent: #2dd4bf;
+  --dsh-accent-foreground: #042f2e;
+  --dsh-focus: rgba(45, 212, 191, 0.35);
+}
+
+/* Harmonize DSH surfaces with Tailwind page wrappers */
+.neo-dsh-root .card {
+  background: var(--dsh-surface, #ffffff);
+  border-color: var(--dsh-border, rgba(15, 23, 42, 0.08));
+  border-radius: var(--dsh-radius-lg, 16px);
+  box-shadow: var(--dsh-shadow, 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.neo-dsh-root .card-glass {
+  background: color-mix(in srgb, var(--dsh-surface, #ffffff) 82%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--dsh-border, rgba(15, 23, 42, 0.08));
+  border-radius: var(--dsh-radius-lg, 16px);
+}
+
+/* Ensure DSH form controls expand cleanly inside Tailwind flex/grid layouts */
+.neo-dsh-root .dsh-full-width,
+.neo-dsh-root .dsh-full-width > .arco-input-wrapper,
+.neo-dsh-root .dsh-full-width > .arco-textarea-wrapper,
+.neo-dsh-root .dsh-full-width > .arco-select-view-single,
+.neo-dsh-root .dsh-full-width > .arco-select-view-multiple {
+  width: 100%;
+}
+
+/* Refined HeroUI-like focus ring and surface for legacy controls */
+.neo-dsh-root .btn {
+  border-radius: var(--dsh-radius, 12px);
+}
+
+.neo-dsh-root .input {
+  border-radius: var(--dsh-radius, 12px);
+}
+
+/* Keep DSH modal/drawer headers and bodies well spaced */
+.neo-dsh-modal-body {
+  max-height: calc(100vh - 280px);
+  overflow-y: auto;
+}
