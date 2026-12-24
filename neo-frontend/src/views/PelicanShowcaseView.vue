@@ -20,20 +20,6 @@
               各分组的模型定时完成同一道绘图题，<br class="hidden sm:inline" />
               直接看生成的作品，直观比较模型水平
             </div>
-            <div
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-gray-200 bg-white text-2xl shadow-sm dark:border-dark-700 dark:bg-dark-900"
-              aria-hidden="true"
-            >
-              🦩
-            </div>
-            <Button
-              v-if="isAdmin"
-              variant="primary"
-              size="sm"
-              @click="showJudgeSettings = true"
-            >
-              全局裁判与提示词配置
-            </Button>
           </div>
         </div>
       </Card>
@@ -128,9 +114,8 @@
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div v-if="isAdmin" class="flex items-center gap-2">
             <Button
-              v-if="isAdmin"
               variant="secondary"
               size="sm"
               :loading="runningGroupId === group.group_id"
@@ -335,7 +320,7 @@
               {{ formatDateTime(activeItem.created_at) }} · 延时 {{ (activeItem.duration_ms / 1000).toFixed(2) }} 秒
             </span>
           </div>
-          <p class="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-gray-700 dark:text-gray-200">
+          <p class="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-gray-700 dark:text-gray-200">
             {{ activeItem.reason || '暂无评价说明' }}
           </p>
         </div>
@@ -398,14 +383,6 @@
         </div>
       </template>
     </BaseDialog>
-
-    <!-- Admin Global Judge & Prompt Settings Modal -->
-    <PelicanJudgeSettingsModal
-      v-if="isAdmin"
-      :show="showJudgeSettings"
-      @close="showJudgeSettings = false"
-      @saved="fetchShowcase"
-    />
   </AppLayout>
 </template>
 
@@ -418,7 +395,6 @@ import DshOverlaySafe from '@/components/common/DshOverlaySafe.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
-import PelicanJudgeSettingsModal from '@/components/admin/PelicanJudgeSettingsModal.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { pelicanAPI, type PelicanShowcaseGroup, type PelicanTestResult } from '@/api/pelican'
 import { useAppStore, useAuthStore } from '@/stores'
@@ -431,10 +407,8 @@ const loading = ref(false)
 const showcaseGroups = ref<PelicanShowcaseGroup[]>([])
 const retentionPerGroup = ref(20)
 const retentionDays = ref(7)
-const apiIsAdmin = ref(false)
 const selectedGroupId = ref<number | null>(null)
 const runningGroupId = ref<number | null>(null)
-const showJudgeSettings = ref(false)
 
 const activeItem = ref<PelicanTestResult | null>(null)
 const activeGroupName = ref('')
@@ -443,7 +417,7 @@ const detailViewMode = ref<'svg' | 'png'>('svg')
 const galleryRefs = new Map<number, HTMLElement>()
 const scrollProgress = reactive<Record<number, number>>({})
 
-const isAdmin = computed(() => authStore.isAdmin || apiIsAdmin.value)
+const isAdmin = computed(() => authStore.isAdmin)
 
 const visibleGroups = computed(() => {
   if (selectedGroupId.value === null) return showcaseGroups.value
@@ -527,7 +501,6 @@ async function fetchShowcase() {
     }))
     retentionPerGroup.value = data.retention_per_group || 20
     retentionDays.value = data.retention_days || 7
-    apiIsAdmin.value = Boolean(data.is_admin)
   } catch (err: any) {
     appStore.showError(err?.message || '加载鹈鹕测智数据失败')
   } finally {
@@ -536,6 +509,7 @@ async function fetchShowcase() {
 }
 
 async function handleRunGroup(groupId: number) {
+  if (!isAdmin.value) return
   runningGroupId.value = groupId
   try {
     const res = await pelicanAPI.runGroupBenchmark(groupId)

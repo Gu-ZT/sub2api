@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -82,5 +83,93 @@ func TestComputePelicanJitteredDelayBounds(t *testing.T) {
 		if d < minExpected || d > maxExpected {
 			t.Fatalf("delay %v out of bounds [%v, %v]", d, minExpected, maxExpected)
 		}
+	}
+}
+
+func TestIsPelicanEligibleAccount(t *testing.T) {
+	now := time.Now()
+	future := now.Add(30 * time.Minute)
+	past := now.Add(-30 * time.Minute)
+	ctx := context.Background()
+
+	cases := []struct {
+		name string
+		acc  *Account
+		want bool
+	}{
+		{
+			name: "healthy active schedulable account",
+			acc:  &Account{ID: 1, Status: StatusActive, Schedulable: true},
+			want: true,
+		},
+		{
+			name: "disabled account excluded",
+			acc:  &Account{ID: 2, Status: StatusDisabled, Schedulable: true},
+			want: false,
+		},
+		{
+			name: "error account excluded",
+			acc:  &Account{ID: 3, Status: StatusError, Schedulable: true},
+			want: false,
+		},
+		{
+			name: "unschedulable account excluded",
+			acc:  &Account{ID: 4, Status: StatusActive, Schedulable: false},
+			want: false,
+		},
+		{
+			name: "rate limited account excluded",
+			acc:  &Account{ID: 5, Status: StatusActive, Schedulable: true, RateLimitResetAt: &future},
+			want: false,
+		},
+		{
+			name: "overloaded account excluded",
+			acc:  &Account{ID: 6, Status: StatusActive, Schedulable: true, OverloadUntil: &future},
+			want: false,
+		},
+		{
+			name: "temp unschedulable account excluded",
+			acc:  &Account{ID: 7, Status: StatusActive, Schedulable: true, TempUnschedulableUntil: &future},
+			want: false,
+		},
+		{
+			name: "expired account excluded",
+			acc:  &Account{ID: 8, Status: StatusActive, Schedulable: true, ExpiresAt: &past},
+			want: false,
+		},
+		{
+			name: "7d oauth quota 100% before reset excluded",
+			acc: &Account{
+				ID:          9,
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra: map[string]any{
+					"codex_7d_used_percent": float64(100),
+					"codex_7d_reset_at":     future.Format(time.RFC3339),
+				},
+			},
+			want: false,
+		},
+		{
+			name: "7d oauth quota 100% after reset allowed",
+			acc: &Account{
+				ID:          10,
+				Status:      StatusActive,
+				Schedulable: true,
+				Extra: map[string]any{
+					"codex_7d_used_percent": float64(100),
+					"codex_7d_reset_at":     past.Format(time.RFC3339),
+				},
+			},
+			want: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isPelicanEligibleAccount(ctx, tc.acc, "gpt-5.3-codex", now); got != tc.want {
+				t.Fatalf("isPelicanEligibleAccount() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

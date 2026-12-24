@@ -298,6 +298,5 @@
 }
 
 .neo-dsh-modal-body {
-  max-height: calc(100vh - 280px);
-  overflow-y: auto;
+  min-width: 0;
 }
