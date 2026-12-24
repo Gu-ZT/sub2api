@@ -16,6 +16,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 )
 
 const (
@@ -464,10 +465,11 @@ func vertexBatchDisplayName(input BatchImageInput) string {
 	if v := strings.TrimSpace(input.DisplayName); v != "" {
 		return v
 	}
+	brand := upstreambrand.Get()
 	if v := strings.TrimSpace(input.BatchID); v != "" {
-		return "sub2api-" + v
+		return brand + "-" + v
 	}
-	return "sub2api-image-batch"
+	return brand + "-image-batch"
 }
 
 func BuildVertexBatchJSONL(input BatchImageInput) ([]byte, error) {

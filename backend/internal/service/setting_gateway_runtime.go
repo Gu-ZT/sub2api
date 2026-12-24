@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -96,6 +97,16 @@ type cachedAntigravityUserAgentVersion struct {
 const antigravityUserAgentVersionCacheTTL = 60 * time.Second
 const antigravityUserAgentVersionErrorTTL = 5 * time.Second
 const antigravityUserAgentVersionDBTimeout = 5 * time.Second
+
+// cachedUpstreamBrandTag 缓存发往上游的可配置标识（进程内缓存，60s TTL）
+type cachedUpstreamBrandTag struct {
+	tag       string
+	expiresAt int64 // unix nano
+}
+
+const upstreamBrandTagCacheTTL = 60 * time.Second
+const upstreamBrandTagErrorTTL = 5 * time.Second
+const upstreamBrandTagDBTimeout = 5 * time.Second
 
 // DefaultOpenAICodexUserAgent 是 OpenAI Codex 默认 User-Agent，用于规避浏览器 UA 的质询。
 // 默认采用 codex_cli_rs 身份，避免历史 codex-tui 出口触发 sub2api 的身份风控指纹。
@@ -283,6 +294,54 @@ func (s *SettingService) GetAntigravityUserAgentVersion(ctx context.Context) str
 	})
 	if version, ok := result.(string); ok && version != "" {
 		return version
+	}
+	return fallback
+}
+
+// GetUpstreamBrandTag 返回当前生效的上游标识字符串（空值默认 "sub2api"）。
+func (s *SettingService) GetUpstreamBrandTag(ctx context.Context) string {
+	fallback := upstreambrand.Default
+	if s == nil || s.settingRepo == nil {
+		return fallback
+	}
+	if cached, ok := s.upstreamBrandTagCache.Load().(*cachedUpstreamBrandTag); ok && cached != nil {
+		if time.Now().UnixNano() < cached.expiresAt {
+			return cached.tag
+		}
+	}
+
+	result, _, _ := s.upstreamBrandTagSF.Do(SettingKeyUpstreamBrandTag, func() (any, error) {
+		if cached, ok := s.upstreamBrandTagCache.Load().(*cachedUpstreamBrandTag); ok && cached != nil {
+			if time.Now().UnixNano() < cached.expiresAt {
+				return cached.tag, nil
+			}
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), upstreamBrandTagDBTimeout)
+		defer cancel()
+		value, err := s.settingRepo.GetValue(dbCtx, SettingKeyUpstreamBrandTag)
+		if err != nil && !errors.Is(err, ErrSettingNotFound) {
+			slog.Warn("failed to get upstream brand tag setting", "error", err)
+			s.upstreamBrandTagCache.Store(&cachedUpstreamBrandTag{
+				tag:       fallback,
+				expiresAt: time.Now().Add(upstreamBrandTagErrorTTL).UnixNano(),
+			})
+			return fallback, nil
+		}
+		tag := upstreambrand.Normalize(value)
+		if tag == "" {
+			tag = fallback
+		}
+		s.upstreamBrandTagCache.Store(&cachedUpstreamBrandTag{
+			tag:       tag,
+			expiresAt: time.Now().Add(upstreamBrandTagCacheTTL).UnixNano(),
+		})
+		return tag, nil
+	})
+	if tag, ok := result.(string); ok && tag != "" {
+		return tag
 	}
 	return fallback
 }

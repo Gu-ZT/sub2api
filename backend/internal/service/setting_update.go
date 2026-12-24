@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 )
 
 // OmittedSettingKeys marks setting keys the caller's payload never carried.
@@ -486,6 +487,10 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyRewriteMessageCacheControl] = strconv.FormatBool(settings.RewriteMessageCacheControl)
 	updates[SettingKeyEnableClientDatelineNormalization] = strconv.FormatBool(settings.EnableClientDatelineNormalization)
 	updates[SettingKeyAntigravityUserAgentVersion] = antigravity.NormalizeUserAgentVersion(settings.AntigravityUserAgentVersion)
+	if err := upstreambrand.Validate(settings.UpstreamBrandTag); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyUpstreamBrandTag] = upstreambrand.Normalize(settings.UpstreamBrandTag)
 	updates[SettingKeyOpenAICodexUserAgent] = strings.TrimSpace(settings.OpenAICodexUserAgent)
 	updates[SettingKeyOpenAICodexClientVersion] = NormalizeCodexClientVersion(settings.OpenAICodexClientVersion)
 	updates[SettingKeyOpenAICodexVersionAutoSyncEnabled] = strconv.FormatBool(settings.OpenAICodexVersionAutoSyncEnabled)
@@ -738,6 +743,16 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		version:   antigravityUserAgentVersion,
 		expiresAt: time.Now().Add(antigravityUserAgentVersionCacheTTL).UnixNano(),
 	})
+	s.upstreamBrandTagSF.Forget(SettingKeyUpstreamBrandTag)
+	effectiveBrandTag := upstreambrand.Normalize(settings.UpstreamBrandTag)
+	if effectiveBrandTag == "" {
+		effectiveBrandTag = upstreambrand.Default
+	}
+	s.upstreamBrandTagCache.Store(&cachedUpstreamBrandTag{
+		tag:       effectiveBrandTag,
+		expiresAt: time.Now().Add(upstreamBrandTagCacheTTL).UnixNano(),
+	})
+	upstreambrand.Set(effectiveBrandTag)
 	s.openAICodexUASF.Forget("openai_codex_user_agent")
 	codexUA := strings.TrimSpace(settings.OpenAICodexUserAgent)
 	if codexUA == "" {

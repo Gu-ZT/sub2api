@@ -711,6 +711,9 @@ const (
 	SettingKeyRewriteMessageCacheControl = "rewrite_message_cache_control"
 	// SettingKeyAntigravityUserAgentVersion Antigravity 上游 User-Agent 版本号（空值使用环境变量/默认值）
 	SettingKeyAntigravityUserAgentVersion = "antigravity_user_agent_version"
+	// SettingKeyUpstreamBrandTag 发往上游请求中的可配置标识字符串（空值使用默认 "sub2api"）。
+	// 覆盖发往上游的工具别名（python__<tag>）、注入指令标签、Vertex 批量任务名、连通性测试文案及辅助请求头。
+	SettingKeyUpstreamBrandTag = "upstream_brand_tag"
 	// SettingKeyOpenAICodexUserAgent OpenAI Codex 完整 User-Agent（空值使用内置默认）
 	// 当客户端 UA 被识别为浏览器（Chrome/Firefox/Safari/Edge 等）时，转发给 OpenAI 上游前会替换为此值，
 	// 用于避免 Cloudflare 对浏览器型 UA 的质询拦截。

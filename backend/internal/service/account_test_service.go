@@ -31,6 +31,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreambrand"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 	"github.com/gin-gonic/gin"
@@ -1769,7 +1770,7 @@ User query:
 func (s *AccountTestService) testGrokTTS(c *gin.Context, ctx context.Context, account *Account, authToken, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		text = defaultGrokTTSTestText
+		text = fmt.Sprintf("Hello from %s account connectivity test.", upstreambrand.DisplayName())
 	}
 	apiURL, err := buildGrokVoiceURL(account, s.cfg, "tts")
 	if err != nil {
