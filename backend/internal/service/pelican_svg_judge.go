@@ -180,42 +180,85 @@ func EvaluatePelicanWithJudge(
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
 
+	screenshotDataURL = strings.TrimSpace(screenshotDataURL)
+	svgText = strings.TrimSpace(svgText)
+	if screenshotDataURL == "" && svgText == "" {
+		return nil, fmt.Errorf("no candidate SVG or screenshot to evaluate")
+	}
+
+	judgeContextSize := cfg.JudgeContextSize
+	if judgeContextSize <= 0 {
+		judgeContextSize = DefaultPelicanJudgeContextSize
+	}
+	judgeMaxOutput := cfg.JudgeMaxOutputTokens
+	if judgeMaxOutput <= 0 {
+		judgeMaxOutput = DefaultPelicanJudgeMaxOutputTokens
+	}
+
 	instructions := strings.TrimSpace(cfg.JudgePrompt)
 	if instructions == "" {
 		instructions = strings.TrimSpace(DefaultPelicanJudgePrompt)
 	}
 
-	userContent := make([]map[string]any, 0, 4)
-	promptText := "请评估下方待测模型的 SVG 渲染截图（如有参考图请一并对比参考），仅返回 JSON。"
-	if screenshotDataURL == "" && svgText != "" {
-		snippet := svgText
-		if len(snippet) > PelicanJudgeMaxContextChars/2 {
-			snippet = snippet[:PelicanJudgeMaxContextChars/2]
+	userContent := make([]map[string]any, 0, 6)
+	refImg := strings.TrimSpace(cfg.ReferenceImage)
+	if screenshotDataURL != "" {
+		if refImg != "" {
+			userContent = append(userContent,
+				map[string]any{
+					"type": "input_text",
+					"text": "请对比以下两张图片并评估待测模型生成的 SVG 渲染截图，仅返回包含 disable 与 reason 字段的 JSON。",
+				},
+				map[string]any{
+					"type": "input_text",
+					"text": "【图片 1：参考图（标准示例，仅供参考，请勿将其当作待测模型输出）】",
+				},
+				map[string]any{
+					"type":      "input_image",
+					"image_url": refImg,
+				},
+				map[string]any{
+					"type": "input_text",
+					"text": "【图片 2：待测模型生成的 SVG 渲染截图（请重点评估此图）】",
+				},
+				map[string]any{
+					"type":      "input_image",
+					"image_url": screenshotDataURL,
+				},
+			)
+		} else {
+			userContent = append(userContent,
+				map[string]any{
+					"type": "input_text",
+					"text": "请评估下方待测模型生成的 SVG 渲染截图，仅返回包含 disable 与 reason 字段的 JSON。",
+				},
+				map[string]any{
+					"type":      "input_image",
+					"image_url": screenshotDataURL,
+				},
+			)
 		}
-		promptText += "\n\n（注意：SVG 未能渲染为 PNG，以下为原始 SVG 代码供评估）：\n" + snippet
-	}
-	userContent = append(userContent, map[string]any{
-		"type": "input_text",
-		"text": promptText,
-	})
-
-	if refImg := strings.TrimSpace(cfg.ReferenceImage); refImg != "" {
+	} else {
+		// Candidate SVG exists but rasterization failed: evaluate SVG source directly
+		// without sending the reference image alone (which could be mistaken for candidate output).
+		snippet := svgText
+		maxChars := judgeContextSize * 2
+		if maxChars < 4000 {
+			maxChars = 4000
+		}
+		if len(snippet) > maxChars {
+			snippet = snippet[:maxChars]
+		}
 		userContent = append(userContent, map[string]any{
-			"type":      "input_image",
-			"image_url": refImg,
-		})
-	}
-	if strings.TrimSpace(screenshotDataURL) != "" {
-		userContent = append(userContent, map[string]any{
-			"type":      "input_image",
-			"image_url": screenshotDataURL,
+			"type": "input_text",
+			"text": "待测模型生成了 SVG 代码，但未能渲染为 PNG 截图。请直接根据下方待测模型输出的原始 SVG 代码进行评估，仅返回包含 disable 与 reason 字段的 JSON：\n\n" + snippet,
 		})
 	}
 
 	reqBody := map[string]any{
 		"model":             cfg.Model,
 		"instructions":      instructions,
-		"max_output_tokens": PelicanJudgeMaxOutputTokens,
+		"max_output_tokens": judgeMaxOutput,
 		"input": []map[string]any{
 			{
 				"role":    "user",

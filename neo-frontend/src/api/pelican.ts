@@ -58,6 +58,10 @@ export interface PelicanJudgeConfig {
   judge_prompt: string
   retention_per_group: number
   retention_days: number
+  test_context_size: number
+  test_max_output_tokens: number
+  judge_context_size: number
+  judge_max_output_tokens: number
 }
 
 export interface PelicanGroupConfig {
@@ -73,7 +77,9 @@ export interface PelicanGroupConfig {
 
 export const pelicanAPI = {
   async getShowcase(): Promise<PelicanShowcaseResponse> {
-    const { data } = await apiClient.get<PelicanShowcaseResponse>('/pelican-showcase')
+    const { data } = await apiClient.get<PelicanShowcaseResponse>('/pelican-showcase', {
+      timeout: 60000
+    })
     return data
   },
 
@@ -108,9 +114,11 @@ export const pelicanAPI = {
     return data
   },
 
-  async runGroupBenchmark(groupId: number): Promise<{ group_id: number; count: number; items: PelicanTestResult[] }> {
-    const { data } = await apiClient.post<{ group_id: number; count: number; items: PelicanTestResult[] }>(
-      `/admin/pelican/groups/${groupId}/run`
+  async runGroupBenchmark(groupId: number): Promise<{ group_id: number; count: number; items?: PelicanTestResult[] }> {
+    const { data } = await apiClient.post<{ group_id: number; count: number; items?: PelicanTestResult[] }>(
+      `/admin/pelican/groups/${groupId}/run`,
+      undefined,
+      { timeout: 300000 }
     )
     return data
   }

@@ -119,6 +119,5 @@ func (h *PelicanHandler) RunGroupBenchmark(c *gin.Context) {
 	response.Success(c, gin.H{
 		"group_id": groupID,
 		"count":    len(results),
-		"items":    results,
 	})
 }

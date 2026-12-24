@@ -173,3 +173,38 @@ func TestIsPelicanEligibleAccount(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluatePelicanWithJudgeRejectsEmptyCandidate(t *testing.T) {
+	cfg := &PelicanJudgeConfig{
+		BaseURL:        "https://api.example.com/v1",
+		APIKey:         "sk-test",
+		Model:          "gpt-5.2",
+		ReferenceImage: "data:image/png;base64,iVBORw0KGgo=",
+	}
+	_, err := EvaluatePelicanWithJudge(context.Background(), nil, cfg, "", "")
+	if err == nil || !strings.Contains(err.Error(), "no candidate SVG or screenshot") {
+		t.Fatalf("expected error rejecting empty candidate, got %v", err)
+	}
+}
+
+func TestCreateOpenAITestPayloadWithOptions(t *testing.T) {
+	payload := createOpenAITestPayloadWithOptions("gpt-5.3-codex", true, "生成一个 SVG", AccountTestOptions{
+		MaxOutputTokens: 8192,
+		ReasoningEffort: "low",
+	})
+	if got := payload["max_output_tokens"]; got != 8192 {
+		t.Fatalf("expected max_output_tokens=8192, got %v", got)
+	}
+	reasoning, ok := payload["reasoning"].(map[string]any)
+	if !ok || reasoning["effort"] != "low" {
+		t.Fatalf("expected reasoning.effort=low, got %v", payload["reasoning"])
+	}
+	input, ok := payload["input"].([]map[string]any)
+	if !ok || len(input) == 0 {
+		t.Fatalf("expected non-empty input")
+	}
+	content, ok := input[0]["content"].([]map[string]any)
+	if !ok || len(content) == 0 || content[0]["text"] != "生成一个 SVG" {
+		t.Fatalf("expected custom prompt in input, got %v", input[0]["content"])
+	}
+}

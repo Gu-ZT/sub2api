@@ -23,7 +23,7 @@
 
       <div v-else class="space-y-5">
         <Alert type="info">
-          裁判接口固定使用 OpenAI Responses API 格式（上下文上限 128k，最大输出 2048 tokens），要求裁判模型仅返回包含
+          裁判接口固定使用 OpenAI Responses API 格式，要求裁判模型仅返回包含
           <code class="font-mono">disable: bool</code> 与 <code class="font-mono">reson / reason: string</code> 的 JSON。
         </Alert>
 
@@ -50,6 +50,34 @@
           :placeholder="apiKeyConfigured ? '已配置（留空则保持不变）' : 'sk-...'"
           :hint="apiKeyConfigured ? '当前已安全保存 API Key，仅在需要更换时填写' : '用于鉴权裁判模型的 Bearer Token'"
         />
+
+        <!-- Token Limits: Test Model & Judge Model -->
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Input
+            v-model="testContextSizeStr"
+            type="number"
+            label="测试模型上下文大小"
+            hint="默认 32768（范围 1024 - 2000000）"
+          />
+          <Input
+            v-model="testMaxOutputTokensStr"
+            type="number"
+            label="测试模型最大输出 Token"
+            hint="默认 8192（范围 256 - 131072）"
+          />
+          <Input
+            v-model="judgeContextSizeStr"
+            type="number"
+            label="裁判模型上下文大小"
+            hint="默认 128000（范围 1024 - 2000000）"
+          />
+          <Input
+            v-model="judgeMaxOutputTokensStr"
+            type="number"
+            label="裁判模型最大输出 Token"
+            hint="默认 2048（范围 128 - 65536）"
+          />
+        </div>
 
         <TextArea
           v-model="form.test_prompt"
@@ -156,6 +184,10 @@ const form = ref({
 })
 const retentionPerGroupStr = ref('20')
 const retentionDaysStr = ref('7')
+const testContextSizeStr = ref('32768')
+const testMaxOutputTokensStr = ref('8192')
+const judgeContextSizeStr = ref('128000')
+const judgeMaxOutputTokensStr = ref('2048')
 
 async function loadConfig() {
   loading.value = true
@@ -172,6 +204,10 @@ async function loadConfig() {
     }
     retentionPerGroupStr.value = String(cfg.retention_per_group || 20)
     retentionDaysStr.value = String(cfg.retention_days || 7)
+    testContextSizeStr.value = String(cfg.test_context_size || 32768)
+    testMaxOutputTokensStr.value = String(cfg.test_max_output_tokens || 8192)
+    judgeContextSizeStr.value = String(cfg.judge_context_size || 128000)
+    judgeMaxOutputTokensStr.value = String(cfg.judge_max_output_tokens || 2048)
   } catch (err: any) {
     appStore.showError(err?.message || '加载鹈鹕裁判配置失败')
   } finally {
@@ -208,7 +244,11 @@ async function handleSave() {
       test_prompt: form.value.test_prompt.trim(),
       judge_prompt: form.value.judge_prompt.trim(),
       retention_per_group: Number(retentionPerGroupStr.value) || 20,
-      retention_days: Number(retentionDaysStr.value) || 7
+      retention_days: Number(retentionDaysStr.value) || 7,
+      test_context_size: Number(testContextSizeStr.value) || 32768,
+      test_max_output_tokens: Number(testMaxOutputTokensStr.value) || 8192,
+      judge_context_size: Number(judgeContextSizeStr.value) || 128000,
+      judge_max_output_tokens: Number(judgeMaxOutputTokensStr.value) || 2048
     })
     if (submittedKey) {
       apiKeyConfigured.value = true

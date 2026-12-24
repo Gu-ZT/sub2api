@@ -64,7 +64,7 @@
             icon-only
             :loading="loading"
             aria-label="刷新"
-            @click="fetchShowcase"
+            @click="fetchShowcase()"
           >
             <Icon name="refresh" size="sm" />
           </Button>
@@ -491,18 +491,31 @@ function formatRelativeTime(iso: string): string {
   return `${Math.floor(hours / 24)} 天前`
 }
 
-async function fetchShowcase() {
+async function fetchShowcase(options: { silent?: boolean; retries?: number } = {}) {
+  const { silent = false, retries = 0 } = options
   loading.value = true
   try {
-    const data = await pelicanAPI.getShowcase()
-    showcaseGroups.value = (data.groups || []).map((g) => ({
-      ...g,
-      items: Array.isArray(g.items) ? g.items : []
-    }))
-    retentionPerGroup.value = data.retention_per_group || 20
-    retentionDays.value = data.retention_days || 7
-  } catch (err: any) {
-    appStore.showError(err?.message || '加载鹈鹕测智数据失败')
+    let lastErr: any = null
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const data = await pelicanAPI.getShowcase()
+        showcaseGroups.value = (data.groups || []).map((g) => ({
+          ...g,
+          items: Array.isArray(g.items) ? g.items : []
+        }))
+        retentionPerGroup.value = data.retention_per_group || 20
+        retentionDays.value = data.retention_days || 7
+        return
+      } catch (err: any) {
+        lastErr = err
+        if (attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, 800))
+        }
+      }
+    }
+    if (!silent) {
+      appStore.showError(lastErr?.message || '加载鹈鹕测智数据失败')
+    }
   } finally {
     loading.value = false
   }
@@ -514,9 +527,10 @@ async function handleRunGroup(groupId: number) {
   try {
     const res = await pelicanAPI.runGroupBenchmark(groupId)
     appStore.showSuccess(`抽测完成，共产生 ${res.count} 条结果`)
-    await fetchShowcase()
+    await fetchShowcase({ silent: true, retries: 2 })
   } catch (err: any) {
     appStore.showError(err?.message || '触发抽测失败')
+    await fetchShowcase({ silent: true, retries: 1 })
   } finally {
     runningGroupId.value = null
   }
