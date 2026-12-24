@@ -339,6 +339,148 @@ export function createPreviewMockPlugin(): Plugin {
     { id: 3, name: 'US-West-HTTP-03', protocol: 'http', host: '10.0.3.36', port: 8080, status: 'inactive', account_count: 0, created_at: nowIso, updated_at: nowIso }
   ]
 
+  const buildPelicanSvg = (accent: string, bg: string, label: string, degraded = false) => {
+    if (degraded) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#111113"/><circle cx="140" cy="210" r="24" fill="none" stroke="#52525b" stroke-width="3"/><line x1="140" y1="210" x2="220" y2="170" stroke="#52525b" stroke-width="3"/><text x="200" y="90" fill="#71717a" font-size="14" text-anchor="middle" font-family="monospace">INCOMPLETE OUTPUT</text></svg>`
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+      <defs>
+        <linearGradient id="sky-${label}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${bg}"/>
+          <stop offset="100%" stop-color="#09090b"/>
+        </linearGradient>
+      </defs>
+      <rect width="400" height="300" fill="url(#sky-${label})"/>
+      <circle cx="320" cy="72" r="34" fill="${accent}" opacity="0.22"/>
+      <line x1="20" y1="246" x2="380" y2="246" stroke="#3f3f46" stroke-width="2"/>
+      <!-- Bicycle wheels -->
+      <circle cx="135" cy="210" r="34" fill="none" stroke="#fafafa" stroke-width="5"/>
+      <circle cx="265" cy="210" r="34" fill="none" stroke="#fafafa" stroke-width="5"/>
+      <circle cx="135" cy="210" r="6" fill="${accent}"/>
+      <circle cx="265" cy="210" r="6" fill="${accent}"/>
+      <!-- Bicycle frame -->
+      <path d="M135 210 L195 160 L252 160 L265 210 M195 160 L205 210 L135 210 M242 135 L260 135 M252 160 L246 135" fill="none" stroke="${accent}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Pelican body -->
+      <ellipse cx="188" cy="128" rx="34" ry="22" fill="#fafafa"/>
+      <path d="M160 124 Q142 118 148 136 Q165 142 175 135 Z" fill="#e4e4e7"/>
+      <!-- Neck & head -->
+      <path d="M210 116 Q226 88 218 72" fill="none" stroke="#fafafa" stroke-width="14" stroke-linecap="round"/>
+      <circle cx="220" cy="68" r="13" fill="#fafafa"/>
+      <circle cx="224" cy="65" r="2.8" fill="#09090b"/>
+      <!-- Pelican beak & pouch -->
+      <path d="M230 66 L278 74 L232 82 Z" fill="#f59e0b"/>
+      <path d="M232 76 Q254 98 274 75 Z" fill="#fbbf24"/>
+      <!-- Wing & legs on pedals -->
+      <path d="M174 126 Q196 112 212 132 Q194 142 174 126 Z" fill="#d4d4d8"/>
+      <path d="M192 146 L205 206 M182 146 L176 188" stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
+      <text x="20" y="28" fill="#a1a1aa" font-size="11" font-family="monospace">${label}</text>
+    </svg>`
+  }
+
+  let pelicanJudgeConfig = {
+    base_url: 'https://api.openai.com/v1',
+    api_key_configured: true,
+    model: 'gpt-5.2',
+    reference_image: '',
+    test_prompt: '生成一个 SVG ，内容是一只鹈鹕在骑自行车',
+    judge_prompt: '你是 AI 模型智商/绘图质量评审裁判。对比参考图与待测模型生成的 SVG 渲染截图，仅返回包含 disable (bool) 与 reson (string) 的 JSON。',
+    retention_per_group: 20,
+    retention_days: 7
+  }
+
+  const pelicanGroupConfigs: Record<number, any> = {
+    1: { group_id: 1, enabled: true, interval_minutes: 120, jitter_percent: 20, sample_count: 2, model_id: 'claude-sonnet-4-5', reasoning_effort: 'medium', last_run_at: nowIso },
+    2: { group_id: 2, enabled: true, interval_minutes: 120, jitter_percent: 15, sample_count: 2, model_id: 'gpt-5.2-codex', reasoning_effort: 'low', last_run_at: nowIso },
+    3: { group_id: 3, enabled: false, interval_minutes: 180, jitter_percent: 20, sample_count: 1, model_id: 'gemini-2.5-pro', reasoning_effort: 'low' }
+  }
+
+  let pelicanResults: any[] = [
+    {
+      id: 901,
+      group_id: 2,
+      account_id: 2,
+      platform: 'openai',
+      model_id: 'gpt-5.2-codex',
+      reasoning_effort: 'low',
+      svg_content: buildPelicanSvg('#e4e4e7', '#18181b', 'CODEX-POOL-01'),
+      screenshot_data_url: '',
+      disable: false,
+      reason: '构图完整，鹈鹕长喙与喉囊特征明显，双轮车架结构连贯，无明显降智迹象。',
+      status: 'success',
+      duration_ms: 14200,
+      input_tokens: 48,
+      output_tokens: 1840,
+      total_tokens: 1888,
+      account_name: 'OpenAI-Codex-Pool-02',
+      account_email: 'codex-pro-02@openai-oauth.demo',
+      account_usage: { codex_5h_used_percent: 28.4, codex_7d_used_percent: 41.2, plan_type: 'pro' },
+      created_at: new Date(Date.now() - 35 * 60 * 1000).toISOString()
+    },
+    {
+      id: 902,
+      group_id: 2,
+      account_id: 2,
+      platform: 'openai',
+      model_id: 'gpt-5.2-codex',
+      reasoning_effort: 'medium',
+      svg_content: buildPelicanSvg('#a1a1aa', '#111113', 'CODEX-POOL-02'),
+      screenshot_data_url: '',
+      disable: false,
+      reason: '主体与自行车比例协调，细节丰富，符合参考图质量基线。',
+      status: 'success',
+      duration_ms: 18600,
+      input_tokens: 48,
+      output_tokens: 2150,
+      total_tokens: 2198,
+      account_name: 'OpenAI-Codex-Pool-03',
+      account_email: 'codex-plus-03@openai-oauth.demo',
+      account_usage: { codex_5h_used_percent: 62.0, codex_7d_used_percent: 55.8, plan_type: 'plus' },
+      created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+    },
+    {
+      id: 903,
+      group_id: 2,
+      account_id: 4,
+      platform: 'openai',
+      model_id: 'gpt-5.2-codex',
+      reasoning_effort: 'low',
+      svg_content: buildPelicanSvg('#52525b', '#09090b', 'DEGRADED', true),
+      screenshot_data_url: '',
+      disable: true,
+      reason: '生成结果严重退化：仅绘制残缺线条与单圆，完全缺失鹈鹕主体与完整自行车，判定严重降智并自动禁用账号。',
+      status: 'success',
+      duration_ms: 6300,
+      input_tokens: 48,
+      output_tokens: 210,
+      total_tokens: 258,
+      account_name: 'OpenAI-Degraded-04',
+      account_email: 'degraded-04@openai-oauth.demo',
+      account_usage: { codex_5h_used_percent: 94.5, codex_7d_used_percent: 88.0, plan_type: 'plus' },
+      created_at: new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString()
+    },
+    {
+      id: 904,
+      group_id: 1,
+      account_id: 1,
+      platform: 'anthropic',
+      model_id: 'claude-sonnet-4-5',
+      reasoning_effort: 'medium',
+      svg_content: buildPelicanSvg('#d4d4d8', '#18181b', 'CLAUDE-PRO-01'),
+      screenshot_data_url: '',
+      disable: false,
+      reason: '矢量线条干净，鹈鹕姿态自然，骑行动作清晰，评估通过。',
+      status: 'success',
+      duration_ms: 11800,
+      input_tokens: 52,
+      output_tokens: 1620,
+      total_tokens: 1672,
+      account_name: 'Anthropic-OAuth-01',
+      account_email: 'claude-pro@anthropic.demo',
+      account_usage: null,
+      created_at: new Date(Date.now() - 50 * 60 * 1000).toISOString()
+    }
+  ]
+
   const publicSettings = {
     site_name: 'Sub2API',
     site_subtitle: 'Monochrome DSH UI Preview',
@@ -615,6 +757,100 @@ export function createPreviewMockPlugin(): Plugin {
         value: 25,
         new_balance: currentUser.balance
       })
+    }
+
+    // Pelican Showcase & Admin Config Mock
+    if (pathname === '/api/v1/pelican-showcase' && method === 'GET') {
+      const groups = mockGroups
+        .filter((g) => pelicanGroupConfigs[g.id]?.enabled || pelicanResults.some((r) => r.group_id === g.id))
+        .map((g) => {
+          const items = pelicanResults.filter((r) => r.group_id === g.id)
+          return {
+            group_id: g.id,
+            group_name: g.name,
+            platform: g.platform,
+            enabled: Boolean(pelicanGroupConfigs[g.id]?.enabled),
+            item_count: items.length,
+            last_updated_at: items[0]?.created_at,
+            items
+          }
+        })
+      return sendJson(res, {
+        retention_per_group: pelicanJudgeConfig.retention_per_group,
+        retention_days: pelicanJudgeConfig.retention_days,
+        is_admin: true,
+        groups
+      })
+    }
+    if (pathname === '/api/v1/admin/pelican/config' && method === 'GET') {
+      return sendJson(res, pelicanJudgeConfig)
+    }
+    if (pathname === '/api/v1/admin/pelican/config' && method === 'PUT') {
+      const body = await readBody(req)
+      pelicanJudgeConfig = {
+        ...pelicanJudgeConfig,
+        ...body,
+        api_key_configured: pelicanJudgeConfig.api_key_configured || Boolean(body.api_key)
+      }
+      return sendJson(res, pelicanJudgeConfig)
+    }
+    if (pathname === '/api/v1/admin/pelican/groups' && method === 'GET') {
+      return sendJson(res, Object.values(pelicanGroupConfigs))
+    }
+    const pelicanGroupMatch = pathname.match(/^\/api\/v1\/admin\/pelican\/groups\/(\d+)$/)
+    if (pelicanGroupMatch) {
+      const gid = Number(pelicanGroupMatch[1])
+      if (method === 'GET') {
+        return sendJson(
+          res,
+          pelicanGroupConfigs[gid] || {
+            group_id: gid,
+            enabled: false,
+            interval_minutes: 120,
+            jitter_percent: 20,
+            sample_count: 2,
+            model_id: '',
+            reasoning_effort: ''
+          }
+        )
+      }
+      if (method === 'PUT') {
+        const body = await readBody(req)
+        pelicanGroupConfigs[gid] = {
+          ...(pelicanGroupConfigs[gid] || { group_id: gid }),
+          ...body,
+          group_id: gid
+        }
+        return sendJson(res, pelicanGroupConfigs[gid])
+      }
+    }
+    const pelicanRunMatch = pathname.match(/^\/api\/v1\/admin\/pelican\/groups\/(\d+)\/run$/)
+    if (pelicanRunMatch && method === 'POST') {
+      const gid = Number(pelicanRunMatch[1])
+      const grp = mockGroups.find((g) => g.id === gid) || mockGroups[0]
+      const created = {
+        id: Date.now(),
+        group_id: gid,
+        account_id: 2,
+        platform: grp.platform,
+        model_id: pelicanGroupConfigs[gid]?.model_id || 'gpt-5.2-codex',
+        reasoning_effort: pelicanGroupConfigs[gid]?.reasoning_effort || 'low',
+        svg_content: buildPelicanSvg('#fafafa', '#18181b', `LIVE-${String(Date.now()).slice(-4)}`),
+        screenshot_data_url: '',
+        disable: false,
+        reason: '实时抽测通过：鹈鹕骑自行车构图清晰，元素完整。',
+        status: 'success',
+        duration_ms: 9400,
+        input_tokens: 48,
+        output_tokens: 1790,
+        total_tokens: 1838,
+        account_name: 'OpenAI-Codex-Live',
+        account_email: 'live-sample@openai-oauth.demo',
+        account_usage: { codex_5h_used_percent: 31.2, codex_7d_used_percent: 44.5, plan_type: 'pro' },
+        created_at: new Date().toISOString()
+      }
+      pelicanResults = [created, ...pelicanResults]
+      return sendJson(res, { group_id: gid, count: 1, items: [created] })
     }
 
     // Admin settings
