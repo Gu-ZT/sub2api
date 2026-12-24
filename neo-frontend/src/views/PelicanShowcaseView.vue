@@ -143,7 +143,7 @@
 
         <!-- Empty group notice -->
         <div
-          v-if="group.items.length === 0"
+          v-if="!group.items || group.items.length === 0"
           class="rounded-2xl border border-dashed border-gray-200 bg-white/60 py-10 text-center text-sm text-gray-500 dark:border-dark-700 dark:bg-dark-900/40 dark:text-dark-400"
         >
           该分组已启用鹈鹕测智，等待首次抽测结果…
@@ -521,7 +521,10 @@ async function fetchShowcase() {
   loading.value = true
   try {
     const data = await pelicanAPI.getShowcase()
-    showcaseGroups.value = data.groups || []
+    showcaseGroups.value = (data.groups || []).map((g) => ({
+      ...g,
+      items: Array.isArray(g.items) ? g.items : []
+    }))
     retentionPerGroup.value = data.retention_per_group || 20
     retentionDays.value = data.retention_days || 7
     apiIsAdmin.value = Boolean(data.is_admin)
