@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import checker from 'vite-plugin-checker'
 import { resolve } from 'path'
+import { createPreviewMockPlugin } from './mock/previewMockPlugin'
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -82,6 +83,11 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const backendUrl = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8080'
   const devPort = Number(env.VITE_DEV_PORT || 3000)
+  const previewMockEnabled =
+    mode === 'mock' || env.VITE_PREVIEW_MOCK === 'true' || process.env.VITE_PREVIEW_MOCK === 'true'
+  if (previewMockEnabled) {
+    console.log('[vite] Preview Mock API middleware ENABLED')
+  }
 
   return {
     plugins: [
@@ -89,7 +95,7 @@ export default defineConfig(({ mode }) => {
       checker({
         vueTsc: true
       }),
-      injectPublicSettings(backendUrl)
+      ...(previewMockEnabled ? [createPreviewMockPlugin()] : [injectPublicSettings(backendUrl)])
     ],
   resolve: {
     alias: {
@@ -161,20 +167,22 @@ export default defineConfig(({ mode }) => {
     server: {
       host: '0.0.0.0',
       port: devPort,
-      proxy: {
-        '/api': {
-          target: backendUrl,
-          changeOrigin: true
-        },
-        '/v1': {
-          target: backendUrl,
-          changeOrigin: true
-        },
-        '/setup': {
-          target: backendUrl,
-          changeOrigin: true
-        }
-      }
+      proxy: previewMockEnabled
+        ? undefined
+        : {
+            '/api': {
+              target: backendUrl,
+              changeOrigin: true
+            },
+            '/v1': {
+              target: backendUrl,
+              changeOrigin: true
+            },
+            '/setup': {
+              target: backendUrl,
+              changeOrigin: true
+            }
+          }
     }
   }
 })

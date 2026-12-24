@@ -101,13 +101,16 @@
 
   <div
     v-else
-    ref="tableWrapperRef"
-    class="table-wrapper"
-    :class="{
-      'actions-expanded': actionsExpanded,
-      'is-scrollable': isScrollable
-    }"
+    class="dsh-table-shell"
   >
+    <div
+      ref="tableWrapperRef"
+      class="table-wrapper"
+      :class="{
+        'actions-expanded': actionsExpanded,
+        'is-scrollable': isScrollable
+      }"
+    >
     <table class="w-full min-w-max divide-y divide-gray-200 dark:divide-dark-700">
       <thead class="table-header bg-gray-50 dark:bg-dark-800">
         <tr>
@@ -278,6 +281,7 @@
         :scroll-root="tableWrapperRef"
         @load-more="emit('loadMore')"
       />
+    </div>
     </div>
   </div>
 </template>

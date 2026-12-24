@@ -59,15 +59,24 @@ onUnmounted(() => {
   @apply flex-1 min-h-0 flex flex-col;
 }
 
-/* 表格滚动容器 - 增强版表体滚动方案 */
+/* 表格滚动容器 - 对齐 DSH UI 双层圆角表格托盘 */
 .table-scroll-container {
-  @apply flex flex-col overflow-hidden h-full rounded-2xl border border-gray-200/80 dark:border-dark-700/80 shadow-sm;
-  background: var(--dsh-surface, #ffffff);
+  @apply flex flex-col overflow-hidden h-full;
+  padding: 0 4px 4px;
+  border-radius: min(24px, calc(var(--radius, 0.5rem) * 2.5));
+  background: var(--surface-secondary, #f4f4f5);
+  border: 1px solid var(--border, #e4e4e7);
+}
+
+.table-scroll-container :deep(.dsh-table-shell) {
+  @apply flex flex-1 min-h-0 flex-col border-0 p-0 bg-transparent rounded-none;
 }
 
 .table-scroll-container :deep(.table-wrapper) {
   @apply flex-1 overflow-x-auto overflow-y-auto;
   scrollbar-gutter: stable;
+  border-radius: calc(var(--radius, 0.5rem) * 2);
+  background: var(--surface, #ffffff);
 }
 
 .table-scroll-container :deep(table) {
