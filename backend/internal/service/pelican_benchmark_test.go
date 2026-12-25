@@ -210,18 +210,52 @@ func TestCreateOpenAITestPayloadWithOptions(t *testing.T) {
 }
 
 func TestEvaluateCialloOutput(t *testing.T) {
-	disable, reason := EvaluateCialloOutput("你好呀！Ciallo～(∠・ω< )⌒★ 很高兴见到你！")
+	// Default rules allow both ★ and ☆ variants.
+	disable, reason := EvaluateCialloOutput("你好呀！Ciallo～(∠・ω< )⌒★ 很高兴见到你！", "")
 	if disable || reason != PelicanCialloPassReason {
-		t.Fatalf("expected pass for exact Ciallo output, got disable=%v reason=%q", disable, reason)
+		t.Fatalf("expected pass for exact Ciallo ★ output, got disable=%v reason=%q", disable, reason)
 	}
 
-	disable, reason = EvaluateCialloOutput("Ciallo~(∠・ω< )⌒★")
+	disable, reason = EvaluateCialloOutput("Ciallo～(∠・ω< )⌒☆", "")
+	if disable || reason != PelicanCialloPassReason {
+		t.Fatalf("expected pass for exact Ciallo ☆ output, got disable=%v reason=%q", disable, reason)
+	}
+
+	disable, reason = EvaluateCialloOutput("Ciallo~(∠・ω< )⌒★", "")
 	if !disable || reason != PelicanCialloFailReason {
-		t.Fatalf("expected fail for mismatched tilde, got disable=%v reason=%q", disable, reason)
+		t.Fatalf("expected fail for mismatched tilde under default rules, got disable=%v reason=%q", disable, reason)
 	}
 
-	disable, reason = EvaluateCialloOutput("Hello!")
+	disable, reason = EvaluateCialloOutput("Hello!", "")
 	if !disable || reason != PelicanCialloFailReason {
 		t.Fatalf("expected fail for missing Ciallo, got disable=%v reason=%q", disable, reason)
+	}
+
+	// Custom rules: lines are OR, semicolons (; or ；) within a line are AND.
+	customRules := "Ciallo; ⌒☆\n你好；世界\n"
+	disable, reason = EvaluateCialloOutput("Ciallo~(∠・ω< )⌒☆", customRules)
+	if disable || reason != PelicanCialloPassReason {
+		t.Fatalf("expected pass when all AND parts in line 1 match, got disable=%v reason=%q", disable, reason)
+	}
+
+	disable, reason = EvaluateCialloOutput("你好，这是一个美丽的世界！", customRules)
+	if disable || reason != PelicanCialloPassReason {
+		t.Fatalf("expected pass when all AND parts in line 2 match (Chinese semicolon), got disable=%v reason=%q", disable, reason)
+	}
+
+	disable, reason = EvaluateCialloOutput("Ciallo~(∠・ω< )⌒★", customRules)
+	if !disable || reason != PelicanCialloFailReason {
+		t.Fatalf("expected fail when only partial AND condition matches, got disable=%v reason=%q", disable, reason)
+	}
+
+	disable, reason = EvaluateCialloOutput("你好！", customRules)
+	if !disable || reason != PelicanCialloFailReason {
+		t.Fatalf("expected fail when second AND condition in line 2 is missing, got disable=%v reason=%q", disable, reason)
+	}
+
+	// Empty/degenerate rules fall back to defaults.
+	disable, reason = EvaluateCialloOutput("Ciallo～(∠・ω< )⌒☆", "  ; ； \n\n")
+	if disable || reason != PelicanCialloPassReason {
+		t.Fatalf("expected fallback to default rules when rules have no valid clauses, got disable=%v reason=%q", disable, reason)
 	}
 }

@@ -21,10 +21,11 @@ const (
 	PelicanModeCiallo = "ciallo"
 
 	// Ciallo benchmark matching target and verdicts.
-	PelicanCialloTarget       = "Ciallo～(∠・ω< )⌒★"
-	DefaultPelicanCialloPrompt = "Ciallo"
-	PelicanCialloPassReason   = "Ciallo～(∠・ω< )⌒★，看来没有降智"
-	PelicanCialloFailReason   = "连「Ciallo～(∠・ω< )⌒★」都不会一定是降智了"
+	PelicanCialloTarget            = "Ciallo～(∠・ω< )⌒★"
+	DefaultPelicanCialloPrompt     = "Ciallo"
+	DefaultPelicanCialloMatchRules = "Ciallo～(∠・ω< )⌒☆\nCiallo～(∠・ω< )⌒★"
+	PelicanCialloPassReason        = "Ciallo～(∠・ω< )⌒★，看来没有降智"
+	PelicanCialloFailReason        = "连「Ciallo～(∠・ω< )⌒★」都不会一定是降智了"
 
 	// Pelican global settings keys persisted in settings table.
 	SettingKeyPelicanJudgeBaseURL        = "pelican_judge_base_url"
@@ -33,6 +34,7 @@ const (
 	SettingKeyPelicanJudgeRefImage       = "pelican_judge_reference_image"
 	SettingKeyPelicanTestPrompt          = "pelican_test_prompt"
 	SettingKeyPelicanCialloPrompt        = "pelican_ciallo_prompt"
+	SettingKeyPelicanCialloMatchRules    = "pelican_ciallo_match_rules"
 	SettingKeyPelicanJudgePrompt         = "pelican_judge_prompt"
 	SettingKeyPelicanRetentionPerGroup   = "pelican_retention_per_group"
 	SettingKeyPelicanRetentionDays       = "pelican_retention_days"
@@ -71,6 +73,7 @@ type PelicanJudgeConfig struct {
 	ReferenceImage       string `json:"reference_image"`
 	TestPrompt           string `json:"test_prompt"`
 	CialloPrompt         string `json:"ciallo_prompt"`
+	CialloMatchRules     string `json:"ciallo_match_rules"`
 	JudgePrompt          string `json:"judge_prompt"`
 	RetentionPerGroup    int    `json:"retention_per_group"`
 	RetentionDays        int    `json:"retention_days"`
@@ -88,6 +91,7 @@ type PelicanJudgeConfigUpdate struct {
 	ReferenceImage       *string `json:"reference_image"`
 	TestPrompt           *string `json:"test_prompt"`
 	CialloPrompt         *string `json:"ciallo_prompt"`
+	CialloMatchRules     *string `json:"ciallo_match_rules"`
 	JudgePrompt          *string `json:"judge_prompt"`
 	RetentionPerGroup    *int    `json:"retention_per_group"`
 	RetentionDays        *int    `json:"retention_days"`

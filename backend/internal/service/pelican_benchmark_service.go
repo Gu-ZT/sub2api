@@ -67,6 +67,7 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 		SettingKeyPelicanJudgeRefImage,
 		SettingKeyPelicanTestPrompt,
 		SettingKeyPelicanCialloPrompt,
+		SettingKeyPelicanCialloMatchRules,
 		SettingKeyPelicanJudgePrompt,
 		SettingKeyPelicanRetentionPerGroup,
 		SettingKeyPelicanRetentionDays,
@@ -112,6 +113,10 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 	if cialloPrompt == "" {
 		cialloPrompt = DefaultPelicanCialloPrompt
 	}
+	cialloMatchRules := strings.TrimSpace(values[SettingKeyPelicanCialloMatchRules])
+	if cialloMatchRules == "" {
+		cialloMatchRules = DefaultPelicanCialloMatchRules
+	}
 	judgePrompt := strings.TrimSpace(values[SettingKeyPelicanJudgePrompt])
 	if judgePrompt == "" {
 		judgePrompt = DefaultPelicanJudgePrompt
@@ -124,6 +129,7 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 		ReferenceImage:       strings.TrimSpace(values[SettingKeyPelicanJudgeRefImage]),
 		TestPrompt:           testPrompt,
 		CialloPrompt:         cialloPrompt,
+		CialloMatchRules:     cialloMatchRules,
 		JudgePrompt:          judgePrompt,
 		RetentionPerGroup:    retPerGroup,
 		RetentionDays:        retDays,
@@ -180,6 +186,9 @@ func (s *PelicanBenchmarkService) UpdateJudgeConfig(ctx context.Context, req *Pe
 	}
 	if req.CialloPrompt != nil {
 		updates[SettingKeyPelicanCialloPrompt] = strings.TrimSpace(*req.CialloPrompt)
+	}
+	if req.CialloMatchRules != nil {
+		updates[SettingKeyPelicanCialloMatchRules] = strings.TrimSpace(*req.CialloMatchRules)
 	}
 	if req.JudgePrompt != nil {
 		updates[SettingKeyPelicanJudgePrompt] = strings.TrimSpace(*req.JudgePrompt)
@@ -512,9 +521,13 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 		return result
 	}
 
-	// Ciallo mode: direct substring match against PelicanCialloTarget, no judge model needed.
+	// Ciallo mode: direct substring match against configured CialloMatchRules, no judge model needed.
 	if mode == PelicanModeCiallo {
-		disable, reason := EvaluateCialloOutput(rawText)
+		matchRules := DefaultPelicanCialloMatchRules
+		if judgeCfg != nil && strings.TrimSpace(judgeCfg.CialloMatchRules) != "" {
+			matchRules = judgeCfg.CialloMatchRules
+		}
+		disable, reason := EvaluateCialloOutput(rawText, matchRules)
 		result.DisableAccount = disable
 		result.Reason = reason
 		if disable {
@@ -626,10 +639,53 @@ func (s *PelicanBenchmarkService) invokeAccountForSVG(
 	return sb.String(), resolvedModel, inputTokens, outputTokens, nil
 }
 
-// EvaluateCialloOutput checks whether rawText contains the exact Ciallo target string.
-func EvaluateCialloOutput(rawText string) (disable bool, reason string) {
-	if strings.Contains(rawText, PelicanCialloTarget) {
-		return false, PelicanCialloPassReason
+// parseCialloMatchRules parses multi-line match rules into OR-ed clauses of AND-ed substrings.
+// Each non-empty line is an independent OR condition; within a line, semicolons (';' or '；')
+// separate multiple substrings that must all be contained in rawText for that line to match.
+func parseCialloMatchRules(rules string) [][]string {
+	normalized := strings.ReplaceAll(rules, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	lines := strings.Split(normalized, "\n")
+	clauses := make([][]string, 0, len(lines))
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		parts := strings.FieldsFunc(line, func(r rune) bool {
+			return r == ';' || r == '；'
+		})
+		terms := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if term := strings.TrimSpace(p); term != "" {
+				terms = append(terms, term)
+			}
+		}
+		if len(terms) > 0 {
+			clauses = append(clauses, terms)
+		}
+	}
+	return clauses
+}
+
+// EvaluateCialloOutput checks whether rawText satisfies any line in rules.
+// If rules yields no valid clauses, DefaultPelicanCialloMatchRules is used.
+func EvaluateCialloOutput(rawText string, rules string) (disable bool, reason string) {
+	clauses := parseCialloMatchRules(rules)
+	if len(clauses) == 0 {
+		clauses = parseCialloMatchRules(DefaultPelicanCialloMatchRules)
+	}
+	for _, terms := range clauses {
+		matchedAll := true
+		for _, term := range terms {
+			if !strings.Contains(rawText, term) {
+				matchedAll = false
+				break
+			}
+		}
+		if matchedAll {
+			return false, PelicanCialloPassReason
+		}
 	}
 	return true, PelicanCialloFailReason
 }
