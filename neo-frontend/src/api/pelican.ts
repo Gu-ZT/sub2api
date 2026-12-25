@@ -62,6 +62,7 @@ export interface PelicanJudgeConfig {
   reference_image: string
   test_prompt: string
   ciallo_prompt: string
+  ciallo_match_rules: string
   judge_prompt: string
   retention_per_group: number
   retention_days: number

@@ -27,7 +27,7 @@
           :options="modeOptions"
         />
         <p class="text-[11px] text-gray-500 dark:text-dark-400">
-          {{ config.mode === 'ciallo' ? 'Ciallo 测智：无需裁判模型，直接检查回复是否包含完整「Ciallo～(∠・ω< )⌒★」' : '鹈鹕 SVG 测智：生成「鹈鹕骑自行车」SVG 并交由全局裁判模型评估' }}
+          {{ config.mode === 'ciallo' ? 'Ciallo 测智：无需裁判模型，按系统设置中的匹配条件直接检查模型回复' : '鹈鹕 SVG 测智：生成「鹈鹕骑自行车」SVG 并交由全局裁判模型评估' }}
         </p>
       </div>
 

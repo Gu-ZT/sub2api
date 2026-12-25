@@ -91,7 +91,15 @@
           label="Ciallo 测智提示词（Ciallo 模式发给待测账号）"
           :rows="2"
           placeholder="Ciallo"
-          hint="若模型完整回复不包含「Ciallo～(∠・ω< )⌒★」，则直接判定为降智并禁用（无需裁判模型）"
+          hint="若模型完整回复未命中下方任意匹配条件，则直接判定为降智并禁用（无需裁判模型）"
+        />
+
+        <TextArea
+          v-model="form.ciallo_match_rules"
+          label="Ciallo 测智匹配条件（每行一条规则，任意命中一条即通过）"
+          :rows="3"
+          :placeholder="DEFAULT_CIALLO_MATCH_RULES"
+          hint="每行一个条件，任意匹配一行即算通过；一行内可用分号（; 或 ；）分隔多个条件，必须全部包含才算该行通过。留空则恢复默认条件。"
         />
 
         <TextArea
@@ -177,6 +185,8 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { pelicanAPI } from '@/api/pelican'
 import { useAppStore } from '@/stores'
 
+const DEFAULT_CIALLO_MATCH_RULES = 'Ciallo～(∠・ω< )⌒☆\nCiallo～(∠・ω< )⌒★'
+
 const appStore = useAppStore()
 const loading = ref(false)
 const saving = ref(false)
@@ -189,6 +199,7 @@ const form = ref({
   reference_image: '',
   test_prompt: '生成一个 SVG ，内容是一只鹈鹕在骑自行车',
   ciallo_prompt: 'Ciallo',
+  ciallo_match_rules: DEFAULT_CIALLO_MATCH_RULES,
   judge_prompt: ''
 })
 const retentionPerGroupStr = ref('20')
@@ -210,6 +221,7 @@ async function loadConfig() {
       reference_image: cfg.reference_image || '',
       test_prompt: cfg.test_prompt || '生成一个 SVG ，内容是一只鹈鹕在骑自行车',
       ciallo_prompt: cfg.ciallo_prompt || 'Ciallo',
+      ciallo_match_rules: cfg.ciallo_match_rules || DEFAULT_CIALLO_MATCH_RULES,
       judge_prompt: cfg.judge_prompt || ''
     }
     retentionPerGroupStr.value = String(cfg.retention_per_group || 20)
@@ -246,13 +258,14 @@ async function handleSave() {
   saving.value = true
   try {
     const submittedKey = form.value.api_key.trim()
-    await pelicanAPI.updateJudgeConfig({
+    const saved = await pelicanAPI.updateJudgeConfig({
       base_url: form.value.base_url.trim(),
       api_key: submittedKey || undefined,
       model: form.value.model.trim(),
       reference_image: form.value.reference_image.trim(),
       test_prompt: form.value.test_prompt.trim(),
       ciallo_prompt: form.value.ciallo_prompt.trim(),
+      ciallo_match_rules: form.value.ciallo_match_rules.trim(),
       judge_prompt: form.value.judge_prompt.trim(),
       retention_per_group: Number(retentionPerGroupStr.value) || 20,
       retention_days: Number(retentionDaysStr.value) || 7,
@@ -261,6 +274,7 @@ async function handleSave() {
       judge_context_size: Number(judgeContextSizeStr.value) || 128000,
       judge_max_output_tokens: Number(judgeMaxOutputTokensStr.value) || 2048
     })
+    form.value.ciallo_match_rules = saved.ciallo_match_rules || DEFAULT_CIALLO_MATCH_RULES
     if (submittedKey) {
       apiKeyConfigured.value = true
       form.value.api_key = ''
