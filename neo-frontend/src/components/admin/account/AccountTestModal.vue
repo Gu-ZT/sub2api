@@ -498,9 +498,10 @@ const modelOptionsForMode = computed(() => {
 
 const supportsPromptInput = computed(() => {
   if (!isGrokAccount.value) {
-    return supportsImageTest.value
+    return true
   }
   return (
+    grokTestMode.value === 'text' ||
     grokTestMode.value === 'image' ||
     grokTestMode.value === 'video' ||
     grokTestMode.value === 'search' ||
@@ -609,7 +610,7 @@ const promptInputLabel = computed(() => {
   if (grokTestMode.value === 'tts') {
     return t('admin.accounts.grok.ttsTextLabel')
   }
-  return t('admin.accounts.imagePromptLabel')
+  return '测试提示词'
 })
 
 const promptInputPlaceholder = computed(() => {
@@ -625,7 +626,7 @@ const promptInputPlaceholder = computed(() => {
   if (grokTestMode.value === 'tts') {
     return t('admin.accounts.grok.ttsTextPlaceholder')
   }
-  return ''
+  return 'hi'
 })
 
 const promptInputHint = computed(() => {
@@ -670,7 +671,8 @@ const testModeSummary = computed(() => {
     }
   }
   if (supportsImageTest.value) return t('admin.accounts.imageTestMode')
-  return t('admin.accounts.testPrompt')
+  const trimmed = testPrompt.value.trim() || 'hi'
+  return `提示词: "${trimmed.slice(0, 24)}${trimmed.length > 24 ? '…' : ''}"`
 })
 
 const canStartTest = computed(() => {
@@ -703,15 +705,17 @@ const sortTestModels = (models: ClaudeModel[]) => {
 // Load available models when modal opens
 const applyDefaultPromptForMode = () => {
   if (!supportsPromptInput.value) return
-  if (testPrompt.value.trim()) return
+  const current = testPrompt.value.trim()
   if (grokTestMode.value === 'video') {
-    testPrompt.value = t('admin.accounts.videoPromptDefault')
+    if (!current || current === 'hi') testPrompt.value = t('admin.accounts.videoPromptDefault')
   } else if (grokTestMode.value === 'image' || supportsImageTest.value) {
-    testPrompt.value = t('admin.accounts.imagePromptDefault')
+    if (!current || current === 'hi') testPrompt.value = t('admin.accounts.imagePromptDefault')
   } else if (grokTestMode.value === 'search') {
-    testPrompt.value = t('admin.accounts.grok.searchQueryDefault')
+    if (!current || current === 'hi') testPrompt.value = t('admin.accounts.grok.searchQueryDefault')
   } else if (grokTestMode.value === 'tts') {
-    testPrompt.value = t('admin.accounts.grok.ttsTextDefault')
+    if (!current || current === 'hi') testPrompt.value = t('admin.accounts.grok.ttsTextDefault')
+  } else if (!current) {
+    testPrompt.value = 'hi'
   }
 }
 
@@ -737,7 +741,7 @@ watch(
   () => props.show,
   async (newVal) => {
     if (newVal && props.account) {
-      testPrompt.value = ''
+      testPrompt.value = 'hi'
       testMode.value = 'default'
       grokTestMode.value = 'text'
       resetState()
