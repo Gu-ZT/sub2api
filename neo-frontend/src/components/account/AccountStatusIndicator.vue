@@ -320,8 +320,17 @@ const tempUnschedRecoveryText = computed(() => {
   })
 })
 
+const isDegradedDisabled = computed(() => {
+  if (String(props.account.status) !== 'disabled') return false
+  const msg = String(props.account.error_message || '')
+  return msg.includes('鹈鹕测智') || msg.includes('Ciallo') || msg.includes('降智')
+})
+
 // Computed: status badge class
 const statusClass = computed(() => {
+  if (isDegradedDisabled.value) {
+    return 'badge-danger'
+  }
   if (hasError.value) {
     return 'badge-danger'
   }
@@ -342,6 +351,9 @@ const statusClass = computed(() => {
 
 // Computed: status text
 const statusText = computed(() => {
+  if (isDegradedDisabled.value) {
+    return t('admin.accounts.status.degraded')
+  }
   if (hasError.value) {
     return t('admin.accounts.status.error')
   }

@@ -121,3 +121,30 @@ func (h *PelicanHandler) RunGroupBenchmark(c *gin.Context) {
 		"count":    len(results),
 	})
 }
+
+// SetResultAccountStatus handles PUT /api/v1/admin/pelican/results/:resultId/account-status.
+func (h *PelicanHandler) SetResultAccountStatus(c *gin.Context) {
+	resultID, err := strconv.ParseInt(c.Param("resultId"), 10, 64)
+	if err != nil || resultID <= 0 {
+		response.BadRequest(c, "Invalid result ID")
+		return
+	}
+	var req struct {
+		Disable bool `json:"disable"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	accountID, accountStatus, err := h.svc.SetResultAccountStatus(c.Request.Context(), resultID, req.Disable)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{
+		"result_id":      resultID,
+		"account_id":     accountID,
+		"account_status": accountStatus,
+		"disable":        req.Disable,
+	})
+}

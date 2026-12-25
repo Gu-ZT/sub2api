@@ -208,3 +208,20 @@ func TestCreateOpenAITestPayloadWithOptions(t *testing.T) {
 		t.Fatalf("expected custom prompt in input, got %v", input[0]["content"])
 	}
 }
+
+func TestEvaluateCialloOutput(t *testing.T) {
+	disable, reason := EvaluateCialloOutput("你好呀！Ciallo～(∠・ω< )⌒★ 很高兴见到你！")
+	if disable || reason != PelicanCialloPassReason {
+		t.Fatalf("expected pass for exact Ciallo output, got disable=%v reason=%q", disable, reason)
+	}
+
+	disable, reason = EvaluateCialloOutput("Ciallo~(∠・ω< )⌒★")
+	if !disable || reason != PelicanCialloFailReason {
+		t.Fatalf("expected fail for mismatched tilde, got disable=%v reason=%q", disable, reason)
+	}
+
+	disable, reason = EvaluateCialloOutput("Hello!")
+	if !disable || reason != PelicanCialloFailReason {
+		t.Fatalf("expected fail for missing Ciallo, got disable=%v reason=%q", disable, reason)
+	}
+}

@@ -8,14 +8,18 @@ export interface PelicanAccountUsageSnapshot {
   plan_type?: string
 }
 
+export type PelicanBenchmarkMode = 'pelican' | 'ciallo'
+
 export interface PelicanTestResult {
   id: number
   group_id: number
   account_id?: number
   platform: string
+  mode?: PelicanBenchmarkMode
   model_id: string
   reasoning_effort?: string
   svg_content: string
+  raw_output?: string
   screenshot_data_url?: string
   disable: boolean
   reason: string
@@ -27,6 +31,7 @@ export interface PelicanTestResult {
   total_tokens?: number
   account_name?: string
   account_email?: string
+  account_status?: string
   account_usage?: PelicanAccountUsageSnapshot | null
   created_at: string
 }
@@ -35,6 +40,7 @@ export interface PelicanShowcaseGroup {
   group_id: number
   group_name: string
   platform: string
+  mode?: PelicanBenchmarkMode
   enabled: boolean
   item_count: number
   last_updated_at?: string
@@ -55,6 +61,7 @@ export interface PelicanJudgeConfig {
   model: string
   reference_image: string
   test_prompt: string
+  ciallo_prompt: string
   judge_prompt: string
   retention_per_group: number
   retention_days: number
@@ -67,6 +74,7 @@ export interface PelicanJudgeConfig {
 export interface PelicanGroupConfig {
   group_id: number
   enabled: boolean
+  mode: PelicanBenchmarkMode
   interval_minutes: number
   jitter_percent: number
   sample_count: number
@@ -120,6 +128,19 @@ export const pelicanAPI = {
       undefined,
       { timeout: 300000 }
     )
+    return data
+  },
+
+  async setResultAccountStatus(
+    resultId: number,
+    disable: boolean
+  ): Promise<{ result_id: number; account_id: number; account_status: string; disable: boolean }> {
+    const { data } = await apiClient.put<{
+      result_id: number
+      account_id: number
+      account_status: string
+      disable: boolean
+    }>(`/admin/pelican/results/${resultId}/account-status`, { disable })
     return data
   }
 }

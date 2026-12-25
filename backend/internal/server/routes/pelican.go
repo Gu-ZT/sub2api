@@ -37,5 +37,6 @@ func RegisterPelicanRoutes(
 		adminPelican.GET("/groups/:groupId", h.Pelican.GetGroupConfig)
 		adminPelican.PUT("/groups/:groupId", h.Pelican.UpdateGroupConfig)
 		adminPelican.POST("/groups/:groupId/run", h.Pelican.RunGroupBenchmark)
+		adminPelican.PUT("/results/:resultId/account-status", h.Pelican.SetResultAccountStatus)
 	}
 }

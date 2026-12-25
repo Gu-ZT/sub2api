@@ -237,6 +237,8 @@ export default {
       status: {
         active: 'Active',
         inactive: 'Inactive',
+        disabled: 'Disabled',
+        degraded: 'Degraded',
         expired: 'Expired',
         error: 'Error',
         cooldown: 'Cooldown',

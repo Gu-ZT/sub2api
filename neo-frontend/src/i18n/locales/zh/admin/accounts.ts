@@ -466,6 +466,8 @@ export default {
       status: {
         active: '正常',
         inactive: '停用',
+        disabled: '已禁用',
+        degraded: '降智',
         expired: '已过期',
         error: '错误',
         cooldown: '冷却中',

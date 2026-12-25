@@ -300,3 +300,40 @@
 .neo-dsh-modal-body {
   min-width: 0;
 }
+
+/* High-contrast Toggle / Switch states in dark mode */
+.dark .neo-dsh-root button.rounded-full.bg-primary-500,
+.dark .neo-dsh-root button.rounded-full.bg-primary-600,
+.dark .neo-dsh-root div.rounded-full.bg-primary-500,
+.dark .neo-dsh-root div.rounded-full.bg-primary-600,
+.dark .neo-dsh-root .peer:checked ~ .peer-checked\:bg-primary-600,
+.dark .neo-dsh-root .peer:checked ~ .peer-checked\:bg-primary-500 {
+  background-color: #fafafa !important;
+}
+
+.dark .neo-dsh-root button.rounded-full.bg-primary-500 > span.rounded-full,
+.dark .neo-dsh-root button.rounded-full.bg-primary-600 > span.rounded-full,
+.dark .neo-dsh-root div.rounded-full.bg-primary-500 > span.rounded-full,
+.dark .neo-dsh-root div.rounded-full.bg-primary-600 > span.rounded-full {
+  background-color: #09090b !important;
+}
+
+.dark .neo-dsh-root .peer:checked ~ .peer-checked\:bg-primary-600::after,
+.dark .neo-dsh-root .peer:checked ~ .peer-checked\:bg-primary-500::after {
+  background-color: #09090b !important;
+  border-color: #09090b !important;
+}
+
+.dark .neo-dsh-root button.rounded-full.dark\:bg-dark-600:not(.bg-primary-500):not(.bg-primary-600),
+.dark .neo-dsh-root button.rounded-full.dark\:bg-dark-700:not(.bg-primary-500):not(.bg-primary-600),
+.dark .neo-dsh-root .arco-switch:not(.arco-switch-checked) {
+  background-color: #27272a !important;
+}
+
+.dark .neo-dsh-root .arco-switch.arco-switch-checked {
+  background-color: #fafafa !important;
+}
+
+.dark .neo-dsh-root .arco-switch.arco-switch-checked .arco-switch-dot {
+  background-color: #09090b !important;
+}
