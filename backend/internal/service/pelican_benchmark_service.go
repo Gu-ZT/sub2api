@@ -66,6 +66,7 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 		SettingKeyPelicanJudgeModel,
 		SettingKeyPelicanJudgeRefImage,
 		SettingKeyPelicanTestPrompt,
+		SettingKeyPelicanCialloPrompt,
 		SettingKeyPelicanJudgePrompt,
 		SettingKeyPelicanRetentionPerGroup,
 		SettingKeyPelicanRetentionDays,
@@ -107,6 +108,10 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 	if testPrompt == "" {
 		testPrompt = DefaultPelicanPrompt
 	}
+	cialloPrompt := strings.TrimSpace(values[SettingKeyPelicanCialloPrompt])
+	if cialloPrompt == "" {
+		cialloPrompt = DefaultPelicanCialloPrompt
+	}
 	judgePrompt := strings.TrimSpace(values[SettingKeyPelicanJudgePrompt])
 	if judgePrompt == "" {
 		judgePrompt = DefaultPelicanJudgePrompt
@@ -118,6 +123,7 @@ func (s *PelicanBenchmarkService) getJudgeConfigInternal(ctx context.Context) (*
 		Model:                strings.TrimSpace(values[SettingKeyPelicanJudgeModel]),
 		ReferenceImage:       strings.TrimSpace(values[SettingKeyPelicanJudgeRefImage]),
 		TestPrompt:           testPrompt,
+		CialloPrompt:         cialloPrompt,
 		JudgePrompt:          judgePrompt,
 		RetentionPerGroup:    retPerGroup,
 		RetentionDays:        retDays,
@@ -172,6 +178,9 @@ func (s *PelicanBenchmarkService) UpdateJudgeConfig(ctx context.Context, req *Pe
 	if req.TestPrompt != nil {
 		updates[SettingKeyPelicanTestPrompt] = strings.TrimSpace(*req.TestPrompt)
 	}
+	if req.CialloPrompt != nil {
+		updates[SettingKeyPelicanCialloPrompt] = strings.TrimSpace(*req.CialloPrompt)
+	}
 	if req.JudgePrompt != nil {
 		updates[SettingKeyPelicanJudgePrompt] = strings.TrimSpace(*req.JudgePrompt)
 	}
@@ -220,6 +229,7 @@ func (s *PelicanBenchmarkService) UpdateGroupConfig(ctx context.Context, cfg *Pe
 		return nil, fmt.Errorf("invalid group_id")
 	}
 	normalized := *cfg
+	normalized.Mode = NormalizePelicanMode(normalized.Mode)
 	if normalized.IntervalMinutes < 5 {
 		normalized.IntervalMinutes = DefaultPelicanIntervalMinutes
 	}
@@ -425,10 +435,12 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 	acc *Account,
 ) *PelicanTestResult {
 	start := time.Now()
+	mode := NormalizePelicanMode(cfg.Mode)
 	result := &PelicanTestResult{
 		GroupID:              cfg.GroupID,
 		AccountID:            acc.ID,
 		Platform:             acc.Platform,
+		Mode:                 mode,
 		ModelID:              cfg.ModelID,
 		ReasoningEffort:      cfg.ReasoningEffort,
 		Status:               "success",
@@ -439,10 +451,17 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 	}
 
 	prompt := DefaultPelicanPrompt
+	if mode == PelicanModeCiallo {
+		prompt = DefaultPelicanCialloPrompt
+	}
 	testMaxOutput := DefaultPelicanTestMaxOutputTokens
 	testContextSize := DefaultPelicanTestContextSize
 	if judgeCfg != nil {
-		if strings.TrimSpace(judgeCfg.TestPrompt) != "" {
+		if mode == PelicanModeCiallo {
+			if strings.TrimSpace(judgeCfg.CialloPrompt) != "" {
+				prompt = strings.TrimSpace(judgeCfg.CialloPrompt)
+			}
+		} else if strings.TrimSpace(judgeCfg.TestPrompt) != "" {
 			prompt = strings.TrimSpace(judgeCfg.TestPrompt)
 		}
 		if judgeCfg.TestMaxOutputTokens > 0 {
@@ -462,6 +481,7 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 	}
 	rawText, resolvedModel, inputTok, outputTok, testErr := s.invokeAccountForSVG(ctx, acc.ID, cfg.ModelID, prompt, testOpts)
 	result.DurationMs = int(time.Since(start).Milliseconds())
+	result.RawOutput = rawText
 	if resolvedModel != "" {
 		result.ModelID = resolvedModel
 	}
@@ -489,6 +509,17 @@ func (s *PelicanBenchmarkService) runSingleAccount(
 		result.Status = "error"
 		result.ErrorMessage = testErr.Error()
 		result.Reason = "调用待测账号失败：" + testErr.Error()
+		return result
+	}
+
+	// Ciallo mode: direct substring match against PelicanCialloTarget, no judge model needed.
+	if mode == PelicanModeCiallo {
+		disable, reason := EvaluateCialloOutput(rawText)
+		result.DisableAccount = disable
+		result.Reason = reason
+		if disable {
+			s.disableAccountForPelican(ctx, acc, reason)
+		}
 		return result
 	}
 
@@ -595,6 +626,14 @@ func (s *PelicanBenchmarkService) invokeAccountForSVG(
 	return sb.String(), resolvedModel, inputTokens, outputTokens, nil
 }
 
+// EvaluateCialloOutput checks whether rawText contains the exact Ciallo target string.
+func EvaluateCialloOutput(rawText string) (disable bool, reason string) {
+	if strings.Contains(rawText, PelicanCialloTarget) {
+		return false, PelicanCialloPassReason
+	}
+	return true, PelicanCialloFailReason
+}
+
 func (s *PelicanBenchmarkService) disableAccountForPelican(ctx context.Context, acc *Account, reason string) {
 	fresh, err := s.accountRepo.GetByID(ctx, acc.ID)
 	if err != nil || fresh == nil {
@@ -606,6 +645,47 @@ func (s *PelicanBenchmarkService) disableAccountForPelican(ctx context.Context, 
 	if err := s.accountRepo.Update(ctx, fresh); err != nil {
 		slog.Warn("pelican: failed to disable account", "account_id", acc.ID, "error", err)
 	}
+}
+
+// SetResultAccountStatus allows an admin to manually disable or restore the account
+// associated with a Pelican benchmark result directly from the showcase detail modal.
+func (s *PelicanBenchmarkService) SetResultAccountStatus(ctx context.Context, resultID int64, disable bool) (int64, string, error) {
+	res, err := s.repo.GetResultByID(ctx, resultID)
+	if err != nil {
+		return 0, "", err
+	}
+	if res == nil {
+		return 0, "", fmt.Errorf("pelican result not found")
+	}
+	if res.AccountID <= 0 {
+		return 0, "", fmt.Errorf("result has no associated account")
+	}
+	acc, err := s.accountRepo.GetByID(ctx, res.AccountID)
+	if err != nil {
+		return 0, "", err
+	}
+	if acc == nil {
+		return 0, "", fmt.Errorf("account not found")
+	}
+
+	if disable {
+		acc.Status = StatusDisabled
+		acc.Schedulable = false
+		reason := strings.TrimSpace(res.Reason)
+		if reason == "" {
+			reason = "管理员手动标记降智禁用"
+		}
+		acc.ErrorMessage = fmt.Sprintf("[鹈鹕测智自动禁用] %s", reason)
+	} else {
+		acc.Status = StatusActive
+		acc.Schedulable = true
+		acc.ErrorMessage = ""
+	}
+	if err := s.accountRepo.Update(ctx, acc); err != nil {
+		return 0, "", fmt.Errorf("update account status: %w", err)
+	}
+	_ = s.repo.UpdateResultDisableFlag(ctx, resultID, disable)
+	return acc.ID, acc.Status, nil
 }
 
 // ==================== Showcase Query ====================
@@ -624,6 +704,7 @@ func (s *PelicanBenchmarkService) GetShowcase(ctx context.Context, isAdmin bool)
 
 	since := time.Now().AddDate(0, 0, -judgeCfg.RetentionDays)
 	groupsOut := make([]*PelicanShowcaseGroup, 0, len(configs))
+	accountStatusCache := make(map[int64]string)
 
 	for _, cfg := range configs {
 		g, err := s.groupRepo.GetByID(ctx, cfg.GroupID)
@@ -642,10 +723,25 @@ func (s *PelicanBenchmarkService) GetShowcase(ctx context.Context, isAdmin bool)
 				item.AccountID = 0
 				item.AccountName = ""
 				item.AccountEmail = ""
+				item.AccountStatus = ""
 				item.InputTokens = 0
 				item.OutputTokens = 0
 				item.TotalTokens = 0
 				item.AccountUsageSnapshot = nil
+			}
+		} else {
+			for _, item := range items {
+				if item.AccountID <= 0 {
+					continue
+				}
+				if status, ok := accountStatusCache[item.AccountID]; ok {
+					item.AccountStatus = status
+					continue
+				}
+				if acc, err := s.accountRepo.GetByID(ctx, item.AccountID); err == nil && acc != nil {
+					accountStatusCache[item.AccountID] = acc.Status
+					item.AccountStatus = acc.Status
+				}
 			}
 		}
 		var lastUpdated *time.Time
@@ -660,6 +756,7 @@ func (s *PelicanBenchmarkService) GetShowcase(ctx context.Context, isAdmin bool)
 			GroupID:       g.ID,
 			GroupName:     g.Name,
 			Platform:      g.Platform,
+			Mode:          NormalizePelicanMode(cfg.Mode),
 			Enabled:       cfg.Enabled,
 			ItemCount:     len(items),
 			LastUpdatedAt: lastUpdated,

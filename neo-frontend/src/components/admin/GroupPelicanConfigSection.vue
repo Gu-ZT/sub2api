@@ -18,6 +18,19 @@
     </div>
 
     <div v-else-if="config.enabled" class="mt-4 space-y-3 border-t border-gray-200/80 pt-4 dark:border-dark-700">
+      <div class="space-y-1.5">
+        <label class="block text-xs font-medium text-gray-700 dark:text-gray-300">
+          测智模式
+        </label>
+        <Select
+          v-model="config.mode"
+          :options="modeOptions"
+        />
+        <p class="text-[11px] text-gray-500 dark:text-dark-400">
+          {{ config.mode === 'ciallo' ? 'Ciallo 测智：无需裁判模型，直接检查回复是否包含完整「Ciallo～(∠・ω< )⌒★」' : '鹈鹕 SVG 测智：生成「鹈鹕骑自行车」SVG 并交由全局裁判模型评估' }}
+        </p>
+      </div>
+
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Input
           v-model="intervalStr"
@@ -84,6 +97,7 @@
 import { ref, watch } from 'vue'
 import { Button } from '@dsh-plugin/dsh-ui-components-vue'
 import Input from '@/components/common/Input.vue'
+import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { pelicanAPI, type PelicanGroupConfig } from '@/api/pelican'
@@ -99,9 +113,15 @@ const loading = ref(false)
 const saving = ref(false)
 const running = ref(false)
 
+const modeOptions = [
+  { value: 'pelican', label: '鹈鹕 SVG 测智（裁判模型评估）' },
+  { value: 'ciallo', label: 'Ciallo 测智（直接字符串匹配）' }
+]
+
 const config = ref<PelicanGroupConfig>({
   group_id: props.groupId,
   enabled: false,
+  mode: 'pelican',
   interval_minutes: 120,
   jitter_percent: 20,
   sample_count: 2,
@@ -117,7 +137,10 @@ async function load() {
   loading.value = true
   try {
     const data = await pelicanAPI.getGroupConfig(props.groupId)
-    config.value = data
+    config.value = {
+      ...data,
+      mode: data.mode === 'ciallo' ? 'ciallo' : 'pelican'
+    }
     intervalStr.value = String(data.interval_minutes || 120)
     jitterStr.value = String(data.jitter_percent ?? 20)
     sampleCountStr.value = String(data.sample_count || 2)
@@ -133,6 +156,7 @@ async function handleSave() {
   try {
     const saved = await pelicanAPI.updateGroupConfig(props.groupId, {
       enabled: config.value.enabled,
+      mode: config.value.mode === 'ciallo' ? 'ciallo' : 'pelican',
       interval_minutes: Math.max(5, Number(intervalStr.value) || 120),
       jitter_percent: Math.min(50, Math.max(0, Number(jitterStr.value) || 0)),
       sample_count: Math.min(20, Math.max(1, Number(sampleCountStr.value) || 1)),

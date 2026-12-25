@@ -22,7 +22,7 @@ func NewPelicanBenchmarkRepository(db *sql.DB) service.PelicanBenchmarkRepositor
 
 func (r *pelicanBenchmarkRepository) GetGroupConfig(ctx context.Context, groupID int64) (*service.PelicanGroupConfig, error) {
 	const q = `
-		SELECT group_id, enabled, interval_minutes, jitter_percent, sample_count,
+		SELECT group_id, enabled, mode, interval_minutes, jitter_percent, sample_count,
 		       model_id, reasoning_effort, last_run_at, created_at, updated_at
 		FROM pelican_group_configs
 		WHERE group_id = $1
@@ -32,6 +32,7 @@ func (r *pelicanBenchmarkRepository) GetGroupConfig(ctx context.Context, groupID
 	err := r.db.QueryRowContext(ctx, q, groupID).Scan(
 		&cfg.GroupID,
 		&cfg.Enabled,
+		&cfg.Mode,
 		&cfg.IntervalMinutes,
 		&cfg.JitterPercent,
 		&cfg.SampleCount,
@@ -45,6 +46,7 @@ func (r *pelicanBenchmarkRepository) GetGroupConfig(ctx context.Context, groupID
 		return &service.PelicanGroupConfig{
 			GroupID:         groupID,
 			Enabled:         false,
+			Mode:            service.PelicanModeSVG,
 			IntervalMinutes: service.DefaultPelicanIntervalMinutes,
 			JitterPercent:   service.DefaultPelicanJitterPercent,
 			SampleCount:     service.DefaultPelicanSampleCount,
@@ -53,6 +55,7 @@ func (r *pelicanBenchmarkRepository) GetGroupConfig(ctx context.Context, groupID
 	if err != nil {
 		return nil, fmt.Errorf("get pelican group config: %w", err)
 	}
+	cfg.Mode = service.NormalizePelicanMode(cfg.Mode)
 	if lastRun.Valid {
 		t := lastRun.Time
 		cfg.LastRunAt = &t
@@ -70,7 +73,7 @@ func (r *pelicanBenchmarkRepository) ListEnabledGroupConfigs(ctx context.Context
 
 func (r *pelicanBenchmarkRepository) listGroupConfigsWithFilter(ctx context.Context, onlyEnabled bool) ([]*service.PelicanGroupConfig, error) {
 	q := `
-		SELECT group_id, enabled, interval_minutes, jitter_percent, sample_count,
+		SELECT group_id, enabled, mode, interval_minutes, jitter_percent, sample_count,
 		       model_id, reasoning_effort, last_run_at, created_at, updated_at
 		FROM pelican_group_configs
 	`
@@ -92,6 +95,7 @@ func (r *pelicanBenchmarkRepository) listGroupConfigsWithFilter(ctx context.Cont
 		if err := rows.Scan(
 			&cfg.GroupID,
 			&cfg.Enabled,
+			&cfg.Mode,
 			&cfg.IntervalMinutes,
 			&cfg.JitterPercent,
 			&cfg.SampleCount,
@@ -103,6 +107,7 @@ func (r *pelicanBenchmarkRepository) listGroupConfigsWithFilter(ctx context.Cont
 		); err != nil {
 			return nil, fmt.Errorf("scan pelican group config: %w", err)
 		}
+		cfg.Mode = service.NormalizePelicanMode(cfg.Mode)
 		if lastRun.Valid {
 			t := lastRun.Time
 			cfg.LastRunAt = &t
@@ -118,18 +123,19 @@ func (r *pelicanBenchmarkRepository) listGroupConfigsWithFilter(ctx context.Cont
 func (r *pelicanBenchmarkRepository) UpsertGroupConfig(ctx context.Context, cfg *service.PelicanGroupConfig) (*service.PelicanGroupConfig, error) {
 	const q = `
 		INSERT INTO pelican_group_configs (
-			group_id, enabled, interval_minutes, jitter_percent, sample_count,
+			group_id, enabled, mode, interval_minutes, jitter_percent, sample_count,
 			model_id, reasoning_effort, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
 		ON CONFLICT (group_id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
+			mode = EXCLUDED.mode,
 			interval_minutes = EXCLUDED.interval_minutes,
 			jitter_percent = EXCLUDED.jitter_percent,
 			sample_count = EXCLUDED.sample_count,
 			model_id = EXCLUDED.model_id,
 			reasoning_effort = EXCLUDED.reasoning_effort,
 			updated_at = NOW()
-		RETURNING group_id, enabled, interval_minutes, jitter_percent, sample_count,
+		RETURNING group_id, enabled, mode, interval_minutes, jitter_percent, sample_count,
 		          model_id, reasoning_effort, last_run_at, created_at, updated_at
 	`
 	out := &service.PelicanGroupConfig{}
@@ -138,6 +144,7 @@ func (r *pelicanBenchmarkRepository) UpsertGroupConfig(ctx context.Context, cfg 
 		ctx, q,
 		cfg.GroupID,
 		cfg.Enabled,
+		service.NormalizePelicanMode(cfg.Mode),
 		cfg.IntervalMinutes,
 		cfg.JitterPercent,
 		cfg.SampleCount,
@@ -146,6 +153,7 @@ func (r *pelicanBenchmarkRepository) UpsertGroupConfig(ctx context.Context, cfg 
 	).Scan(
 		&out.GroupID,
 		&out.Enabled,
+		&out.Mode,
 		&out.IntervalMinutes,
 		&out.JitterPercent,
 		&out.SampleCount,
@@ -158,6 +166,7 @@ func (r *pelicanBenchmarkRepository) UpsertGroupConfig(ctx context.Context, cfg 
 	if err != nil {
 		return nil, fmt.Errorf("upsert pelican group config: %w", err)
 	}
+	out.Mode = service.NormalizePelicanMode(out.Mode)
 	if lastRun.Valid {
 		t := lastRun.Time
 		out.LastRunAt = &t
@@ -181,15 +190,15 @@ func (r *pelicanBenchmarkRepository) CreateResult(ctx context.Context, res *serv
 
 	const q = `
 		INSERT INTO pelican_test_results (
-			group_id, account_id, platform, model_id, reasoning_effort,
-			svg_content, screenshot_data_url, disable_account, reason, status,
+			group_id, account_id, platform, mode, model_id, reasoning_effort,
+			svg_content, raw_output, screenshot_data_url, disable_account, reason, status,
 			error_message, duration_ms, input_tokens, output_tokens, total_tokens,
 			account_name, account_email, account_usage_snapshot, created_at
 		) VALUES (
-			$1, $2, $3, $4, $5,
-			$6, $7, $8, $9, $10,
-			$11, $12, $13, $14, $15,
-			$16, $17, $18, COALESCE($19, NOW())
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11, $12,
+			$13, $14, $15, $16, $17,
+			$18, $19, $20, COALESCE($21, NOW())
 		)
 		RETURNING id, created_at
 	`
@@ -199,8 +208,8 @@ func (r *pelicanBenchmarkRepository) CreateResult(ctx context.Context, res *serv
 	}
 	err := r.db.QueryRowContext(
 		ctx, q,
-		res.GroupID, res.AccountID, res.Platform, res.ModelID, res.ReasoningEffort,
-		res.SVGContent, res.ScreenshotDataURL, res.DisableAccount, res.Reason, res.Status,
+		res.GroupID, res.AccountID, res.Platform, service.NormalizePelicanMode(res.Mode), res.ModelID, res.ReasoningEffort,
+		res.SVGContent, res.RawOutput, res.ScreenshotDataURL, res.DisableAccount, res.Reason, res.Status,
 		res.ErrorMessage, res.DurationMs, res.InputTokens, res.OutputTokens, res.TotalTokens,
 		res.AccountName, res.AccountEmail, usageJSON, createdAtArg,
 	).Scan(&res.ID, &res.CreatedAt)
@@ -208,6 +217,47 @@ func (r *pelicanBenchmarkRepository) CreateResult(ctx context.Context, res *serv
 		return fmt.Errorf("create pelican test result: %w", err)
 	}
 	return nil
+}
+
+func (r *pelicanBenchmarkRepository) GetResultByID(ctx context.Context, id int64) (*service.PelicanTestResult, error) {
+	const q = `
+		SELECT id, group_id, account_id, platform, mode, model_id, reasoning_effort,
+		       svg_content, raw_output, screenshot_data_url, disable_account, reason, status,
+		       error_message, duration_ms, input_tokens, output_tokens, total_tokens,
+		       account_name, account_email, account_usage_snapshot, created_at
+		FROM pelican_test_results
+		WHERE id = $1
+	`
+	item := &service.PelicanTestResult{}
+	var usageRaw []byte
+	err := r.db.QueryRowContext(ctx, q, id).Scan(
+		&item.ID, &item.GroupID, &item.AccountID, &item.Platform, &item.Mode, &item.ModelID, &item.ReasoningEffort,
+		&item.SVGContent, &item.RawOutput, &item.ScreenshotDataURL, &item.DisableAccount, &item.Reason, &item.Status,
+		&item.ErrorMessage, &item.DurationMs, &item.InputTokens, &item.OutputTokens, &item.TotalTokens,
+		&item.AccountName, &item.AccountEmail, &usageRaw, &item.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get pelican result: %w", err)
+	}
+	item.Mode = service.NormalizePelicanMode(item.Mode)
+	if len(usageRaw) > 2 {
+		var snap service.PelicanAccountUsageSnapshot
+		if err := json.Unmarshal(usageRaw, &snap); err == nil {
+			if snap.Window5hUsedPercent != nil || snap.Window7dUsedPercent != nil || snap.PlanType != "" {
+				item.AccountUsageSnapshot = &snap
+			}
+		}
+	}
+	return item, nil
+}
+
+func (r *pelicanBenchmarkRepository) UpdateResultDisableFlag(ctx context.Context, id int64, disable bool) error {
+	const q = `UPDATE pelican_test_results SET disable_account = $2 WHERE id = $1`
+	_, err := r.db.ExecContext(ctx, q, id, disable)
+	return err
 }
 
 func (r *pelicanBenchmarkRepository) ListRecentResultsByGroup(
@@ -220,8 +270,8 @@ func (r *pelicanBenchmarkRepository) ListRecentResultsByGroup(
 		limit = service.DefaultPelicanRetentionPerGroup
 	}
 	const q = `
-		SELECT id, group_id, account_id, platform, model_id, reasoning_effort,
-		       svg_content, screenshot_data_url, disable_account, reason, status,
+		SELECT id, group_id, account_id, platform, mode, model_id, reasoning_effort,
+		       svg_content, raw_output, screenshot_data_url, disable_account, reason, status,
 		       error_message, duration_ms, input_tokens, output_tokens, total_tokens,
 		       account_name, account_email, account_usage_snapshot, created_at
 		FROM pelican_test_results
@@ -240,13 +290,14 @@ func (r *pelicanBenchmarkRepository) ListRecentResultsByGroup(
 		item := &service.PelicanTestResult{}
 		var usageRaw []byte
 		if err := rows.Scan(
-			&item.ID, &item.GroupID, &item.AccountID, &item.Platform, &item.ModelID, &item.ReasoningEffort,
-			&item.SVGContent, &item.ScreenshotDataURL, &item.DisableAccount, &item.Reason, &item.Status,
+			&item.ID, &item.GroupID, &item.AccountID, &item.Platform, &item.Mode, &item.ModelID, &item.ReasoningEffort,
+			&item.SVGContent, &item.RawOutput, &item.ScreenshotDataURL, &item.DisableAccount, &item.Reason, &item.Status,
 			&item.ErrorMessage, &item.DurationMs, &item.InputTokens, &item.OutputTokens, &item.TotalTokens,
 			&item.AccountName, &item.AccountEmail, &usageRaw, &item.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan pelican result: %w", err)
 		}
+		item.Mode = service.NormalizePelicanMode(item.Mode)
 		if len(usageRaw) > 2 {
 			var snap service.PelicanAccountUsageSnapshot
 			if err := json.Unmarshal(usageRaw, &snap); err == nil {

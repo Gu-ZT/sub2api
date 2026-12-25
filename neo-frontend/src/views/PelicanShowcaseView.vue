@@ -104,9 +104,10 @@
                   {{ group.group_name }}
                 </h2>
                 <Tag v-if="group.enabled" size="small" color="gray">定时测智中</Tag>
+                <Tag v-if="group.mode === 'ciallo'" size="small" color="arcoblue">Ciallo 测智</Tag>
               </div>
               <p class="text-xs text-gray-500 dark:text-dark-400">
-                {{ formatPlatformName(group.platform) }} · {{ group.item_count }} 张
+                {{ formatPlatformName(group.platform) }} · {{ group.item_count }} 条
                 <template v-if="group.last_updated_at">
                   · 最近更新 {{ formatRelativeTime(group.last_updated_at) }}
                 </template>
@@ -131,7 +132,7 @@
           v-if="!group.items || group.items.length === 0"
           class="rounded-2xl border border-dashed border-gray-200 bg-white/60 py-10 text-center text-sm text-gray-500 dark:border-dark-700 dark:bg-dark-900/40 dark:text-dark-400"
         >
-          该分组已启用鹈鹕测智，等待首次抽测结果…
+          该分组已启用测智，等待首次抽测结果…
         </div>
 
         <!-- Horizontal Scroll Gallery -->
@@ -153,10 +154,23 @@
                   @click="openDetail(item, group)"
                   @keydown.enter="openDetail(item, group)"
                 >
-                  <!-- Artwork Preview -->
+                  <!-- Artwork / Ciallo Text Preview -->
                   <div class="relative aspect-[4/3] w-full overflow-hidden bg-neutral-950">
+                    <div
+                      v-if="item.mode === 'ciallo'"
+                      class="flex h-full w-full flex-col justify-between p-4 text-left"
+                    >
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[10px] font-medium text-neutral-300">
+                          Ciallo 测智
+                        </span>
+                      </div>
+                      <div class="my-auto max-h-[145px] overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-xs leading-relaxed text-neutral-100">
+                        {{ item.raw_output || '（模型输出为空）' }}
+                      </div>
+                    </div>
                     <iframe
-                      v-if="item.svg_content"
+                      v-else-if="item.svg_content"
                       sandbox=""
                       :srcdoc="buildSvgDoc(item.svg_content)"
                       class="pointer-events-none h-full w-full border-0"
@@ -170,6 +184,14 @@
                       class="h-full w-full object-contain"
                     />
                     <div
+                      v-else-if="item.raw_output"
+                      class="flex h-full w-full items-center p-4 text-left"
+                    >
+                      <div class="max-h-[160px] overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-xs leading-relaxed text-neutral-300">
+                        {{ item.raw_output }}
+                      </div>
+                    </div>
+                    <div
                       v-else
                       class="flex h-full w-full items-center justify-center text-xs text-neutral-400"
                     >
@@ -181,7 +203,7 @@
                       v-if="item.disable"
                       class="absolute right-2.5 top-2.5 rounded-full bg-red-600/90 px-2.5 py-0.5 text-[11px] font-medium text-white shadow-sm"
                     >
-                      已自动禁用
+                      降智已禁用
                     </div>
                   </div>
 
@@ -264,56 +286,84 @@
       @close="activeItem = null"
     >
       <div v-if="activeItem" class="space-y-4">
-        <!-- View mode switch (Original SVG vs Judge PNG Screenshot) -->
+        <!-- Ciallo Mode: Full Model Output Display -->
         <div
-          v-if="activeItem.svg_content && activeItem.screenshot_data_url"
-          class="flex items-center justify-end gap-2"
+          v-if="activeItem.mode === 'ciallo'"
+          class="rounded-2xl border border-gray-200 bg-neutral-950 p-5 dark:border-dark-700"
         >
-          <Button
-            :variant="detailViewMode === 'svg' ? 'primary' : 'secondary'"
-            size="sm"
-            @click="detailViewMode = 'svg'"
-          >
-            原样 SVG
-          </Button>
-          <Button
-            :variant="detailViewMode === 'png' ? 'primary' : 'secondary'"
-            size="sm"
-            @click="detailViewMode = 'png'"
-          >
-            裁判截图 PNG
-          </Button>
+          <div class="mb-3 flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+              模型完整输出（Ciallo 测智）
+            </span>
+            <Tag :color="activeItem.disable ? 'red' : 'green'" size="small">
+              {{ activeItem.disable ? '未匹配 · 降智' : '匹配通过 · 正常' }}
+            </Tag>
+          </div>
+          <pre class="max-h-[360px] overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-sm leading-relaxed text-neutral-100">{{ activeItem.raw_output || '（模型输出为空）' }}</pre>
         </div>
 
-        <!-- Large Artwork Display -->
-        <div
-          class="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl border border-gray-200 bg-neutral-950 dark:border-dark-700"
-        >
-          <iframe
-            v-if="detailViewMode === 'svg' && activeItem.svg_content"
-            sandbox=""
-            :srcdoc="buildSvgDoc(activeItem.svg_content)"
-            class="h-full w-full border-0"
-            :title="`Pelican Large SVG #${activeItem.id}`"
-          />
-          <img
-            v-else-if="activeItem.screenshot_data_url"
-            :src="activeItem.screenshot_data_url"
-            :alt="`Pelican Screenshot #${activeItem.id}`"
-            class="h-full w-full object-contain"
-          />
-          <div v-else class="text-sm text-neutral-400">暂无可展示图像</div>
-        </div>
+        <!-- Pelican SVG Mode: View mode switch & Large Artwork Display -->
+        <template v-else>
+          <div
+            v-if="activeItem.svg_content && activeItem.screenshot_data_url"
+            class="flex items-center justify-end gap-2"
+          >
+            <Button
+              :variant="detailViewMode === 'svg' ? 'primary' : 'secondary'"
+              size="sm"
+              @click="detailViewMode = 'svg'"
+            >
+              原样 SVG
+            </Button>
+            <Button
+              :variant="detailViewMode === 'png' ? 'primary' : 'secondary'"
+              size="sm"
+              @click="detailViewMode = 'png'"
+            >
+              裁判截图 PNG
+            </Button>
+          </div>
 
-        <!-- Judge Reason Section (always shown below large image) -->
+          <div
+            class="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl border border-gray-200 bg-neutral-950 dark:border-dark-700"
+          >
+            <iframe
+              v-if="detailViewMode === 'svg' && activeItem.svg_content"
+              sandbox=""
+              :srcdoc="buildSvgDoc(activeItem.svg_content)"
+              class="h-full w-full border-0"
+              :title="`Pelican Large SVG #${activeItem.id}`"
+            />
+            <img
+              v-else-if="activeItem.screenshot_data_url"
+              :src="activeItem.screenshot_data_url"
+              :alt="`Pelican Screenshot #${activeItem.id}`"
+              class="h-full w-full object-contain"
+            />
+            <div v-else class="text-sm text-neutral-400">暂无可展示图像</div>
+          </div>
+
+          <!-- Full Model Output for SVG mode when available -->
+          <details
+            v-if="activeItem.raw_output"
+            class="rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-800/50"
+          >
+            <summary class="cursor-pointer text-xs font-medium text-gray-600 dark:text-gray-300">
+              查看模型完整输出
+            </summary>
+            <pre class="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-100">{{ activeItem.raw_output }}</pre>
+          </details>
+        </template>
+
+        <!-- Judge Reason Section (always shown below large image / output) -->
         <div
           class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold text-gray-900 dark:text-white">裁判评价 (reason)</span>
+              <span class="text-sm font-semibold text-gray-900 dark:text-white">判定评价 (reason)</span>
               <Tag :color="activeItem.disable ? 'red' : 'green'" size="small">
-                {{ activeItem.disable ? 'disable: true（已禁用账号）' : 'disable: false（正常）' }}
+                {{ activeItem.disable ? 'disable: true（降智）' : 'disable: false（正常）' }}
               </Tag>
             </div>
             <span class="text-xs text-gray-500 dark:text-dark-400">
@@ -330,11 +380,20 @@
           v-if="isAdmin"
           class="rounded-xl border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900"
         >
-          <div class="mb-3 flex items-center justify-between">
-            <span class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">
-              管理员专属数据
-            </span>
-            <Tag size="small" color="gray">Admin Only</Tag>
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">
+                管理员专属数据
+              </span>
+              <Tag size="small" color="gray">Admin Only</Tag>
+            </div>
+            <Tag
+              v-if="activeItem.account_id"
+              size="small"
+              :color="isActiveItemAccountDisabled ? 'red' : 'green'"
+            >
+              {{ isActiveItemAccountDisabled ? '账号当前状态：降智已禁用' : '账号当前状态：正常' }}
+            </Tag>
           </div>
 
           <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -378,8 +437,28 @@
       </div>
 
       <template #footer>
-        <div class="flex justify-end">
-          <Button variant="primary" @click="activeItem = null">关闭</Button>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div v-if="isAdmin && activeItem?.account_id" class="flex items-center gap-2">
+            <Button
+              v-if="isActiveItemAccountDisabled"
+              variant="secondary"
+              :loading="togglingAccountStatus"
+              @click="handleToggleAccountStatus(false)"
+            >
+              恢复账号
+            </Button>
+            <Button
+              v-else
+              variant="danger"
+              :loading="togglingAccountStatus"
+              @click="handleToggleAccountStatus(true)"
+            >
+              禁用账号（降智）
+            </Button>
+          </div>
+          <div class="ml-auto">
+            <Button variant="primary" @click="activeItem = null">关闭</Button>
+          </div>
         </div>
       </template>
     </BaseDialog>
@@ -413,11 +492,19 @@ const runningGroupId = ref<number | null>(null)
 const activeItem = ref<PelicanTestResult | null>(null)
 const activeGroupName = ref('')
 const detailViewMode = ref<'svg' | 'png'>('svg')
+const togglingAccountStatus = ref(false)
 
 const galleryRefs = new Map<number, HTMLElement>()
 const scrollProgress = reactive<Record<number, number>>({})
 
 const isAdmin = computed(() => authStore.isAdmin)
+const isActiveItemAccountDisabled = computed(() => {
+  if (!activeItem.value) return false
+  if (activeItem.value.account_status) {
+    return activeItem.value.account_status === 'disabled'
+  }
+  return Boolean(activeItem.value.disable)
+})
 
 const visibleGroups = computed(() => {
   if (selectedGroupId.value === null) return showcaseGroups.value
@@ -533,6 +620,31 @@ async function handleRunGroup(groupId: number) {
     await fetchShowcase({ silent: true, retries: 1 })
   } finally {
     runningGroupId.value = null
+  }
+}
+
+async function handleToggleAccountStatus(disable: boolean) {
+  if (!isAdmin.value || !activeItem.value) return
+  togglingAccountStatus.value = true
+  try {
+    const res = await pelicanAPI.setResultAccountStatus(activeItem.value.id, disable)
+    activeItem.value.account_status = res.account_status
+    activeItem.value.disable = res.disable
+    for (const group of showcaseGroups.value) {
+      for (const item of group.items || []) {
+        if (item.account_id === res.account_id) {
+          item.account_status = res.account_status
+        }
+        if (item.id === res.result_id) {
+          item.disable = res.disable
+        }
+      }
+    }
+    appStore.showSuccess(disable ? '已禁用该账号（标记降智）' : '已恢复该账号为正常状态')
+  } catch (err: any) {
+    appStore.showError(err?.message || '操作账号状态失败')
+  } finally {
+    togglingAccountStatus.value = false
   }
 }
 

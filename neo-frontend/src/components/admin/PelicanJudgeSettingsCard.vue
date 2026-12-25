@@ -81,9 +81,17 @@
 
         <TextArea
           v-model="form.test_prompt"
-          label="测试提示词（发给待测账号）"
+          label="测试提示词（鹈鹕 SVG 模式发给待测账号）"
           :rows="2"
           placeholder="生成一个 SVG ，内容是一只鹈鹕在骑自行车"
+        />
+
+        <TextArea
+          v-model="form.ciallo_prompt"
+          label="Ciallo 测智提示词（Ciallo 模式发给待测账号）"
+          :rows="2"
+          placeholder="Ciallo"
+          hint="若模型完整回复不包含「Ciallo～(∠・ω< )⌒★」，则直接判定为降智并禁用（无需裁判模型）"
         />
 
         <TextArea
@@ -180,6 +188,7 @@ const form = ref({
   model: '',
   reference_image: '',
   test_prompt: '生成一个 SVG ，内容是一只鹈鹕在骑自行车',
+  ciallo_prompt: 'Ciallo',
   judge_prompt: ''
 })
 const retentionPerGroupStr = ref('20')
@@ -200,6 +209,7 @@ async function loadConfig() {
       model: cfg.model || '',
       reference_image: cfg.reference_image || '',
       test_prompt: cfg.test_prompt || '生成一个 SVG ，内容是一只鹈鹕在骑自行车',
+      ciallo_prompt: cfg.ciallo_prompt || 'Ciallo',
       judge_prompt: cfg.judge_prompt || ''
     }
     retentionPerGroupStr.value = String(cfg.retention_per_group || 20)
@@ -242,6 +252,7 @@ async function handleSave() {
       model: form.value.model.trim(),
       reference_image: form.value.reference_image.trim(),
       test_prompt: form.value.test_prompt.trim(),
+      ciallo_prompt: form.value.ciallo_prompt.trim(),
       judge_prompt: form.value.judge_prompt.trim(),
       retention_per_group: Number(retentionPerGroupStr.value) || 20,
       retention_days: Number(retentionDaysStr.value) || 7,

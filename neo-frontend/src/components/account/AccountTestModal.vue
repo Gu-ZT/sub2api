@@ -66,14 +66,14 @@
         />
       </div>
 
-      <div v-if="supportsImageTest" class="space-y-1.5">
+      <div class="space-y-1.5">
         <TextArea
           v-model="testPrompt"
-          :label="t('admin.accounts.imagePromptLabel')"
-          :placeholder="t('admin.accounts.imagePromptPlaceholder')"
-          :hint="t('admin.accounts.imageTestHint')"
+          :label="supportsImageTest ? t('admin.accounts.imagePromptLabel') : '测试提示词'"
+          :placeholder="supportsImageTest ? t('admin.accounts.imagePromptPlaceholder') : 'hi'"
+          :hint="supportsImageTest ? t('admin.accounts.imageTestHint') : undefined"
           :disabled="status === 'connecting'"
-          rows="3"
+          :rows="supportsImageTest ? 3 : 2"
         />
       </div>
 
@@ -189,7 +189,7 @@
           {{
             supportsImageTest
               ? t('admin.accounts.imageTestMode')
-              : t('admin.accounts.testPrompt')
+              : `提示词: "${(testPrompt.trim() || 'hi').slice(0, 24)}${(testPrompt.trim() || 'hi').length > 24 ? '…' : ''}"`
           }}
         </span>
       </div>
@@ -325,7 +325,7 @@ watch(
   () => props.show,
   async (newVal) => {
     if (newVal && props.account) {
-      testPrompt.value = ''
+      testPrompt.value = 'hi'
       testMode.value = 'default'
       resetState()
       await loadAvailableModels()
@@ -336,8 +336,10 @@ watch(
 )
 
 watch(selectedModelId, () => {
-  if (supportsImageTest.value && !testPrompt.value.trim()) {
+  if (supportsImageTest.value && (!testPrompt.value.trim() || testPrompt.value.trim() === 'hi')) {
     testPrompt.value = t('admin.accounts.imagePromptDefault')
+  } else if (!supportsImageTest.value && !testPrompt.value.trim()) {
+    testPrompt.value = 'hi'
   }
 })
 
@@ -430,7 +432,7 @@ const startTest = async () => {
       },
       body: JSON.stringify({
         model_id: selectedModelId.value,
-        prompt: supportsImageTest.value ? testPrompt.value.trim() : '',
+        prompt: testPrompt.value.trim() || 'hi',
         mode: isOpenAIAccount.value ? testMode.value : 'default'
       }),
       signal: abortController.signal
