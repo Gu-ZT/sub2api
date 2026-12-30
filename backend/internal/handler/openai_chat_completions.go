@@ -393,18 +393,26 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			upstreamEndpoint := resolveOpenAIUpstreamEndpoint(c, account, res)
 			// 池请求按选中平台计量 user×platform 配额（尝试 ctx 携带 resolved 平台）；
 			// 非池保持准入语义不变。
-			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+			billingAPIKey, billingMapping, _ := resolveRouteFallbackBilling(
+				c.Request.Context(),
+				apiKey,
+				attemptPolicy.Mapping,
+				selection,
+				reqModel,
+				h.gatewayService.ResolveChannelMappingAndRestrict,
+			)
+			quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 			if isPoolAttempt {
-				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, apiKey)
+				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, billingAPIKey)
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			cyberBlocked := service.GetOpsCyberPolicy(c) != nil
-			channelUsageFields := clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, res.UpstreamModel)
+			channelUsageFields := clientRequestedUsageFields(c, billingMapping, reqModel, res.UpstreamModel)
 			h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 					Result:             res,
-					APIKey:             apiKey,
-					User:               apiKey.User,
+					APIKey:             billingAPIKey,
+					User:               billingAPIKey.User,
 					Account:            account,
 					Subscription:       subscription,
 					InboundEndpoint:    inboundEndpoint,
@@ -421,8 +429,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 					logger.L().With(
 						zap.String("component", "handler.openai_gateway.chat_completions"),
 						zap.Int64("user_id", subject.UserID),
-						zap.Int64("api_key_id", apiKey.ID),
-						zap.Any("group_id", apiKey.GroupID),
+						zap.Int64("api_key_id", billingAPIKey.ID),
+						zap.Any("group_id", billingAPIKey.GroupID),
 						zap.String("model", reqModel),
 						zap.Int64("account_id", account.ID),
 					).Error("openai_chat_completions.record_usage_failed", zap.Error(err))

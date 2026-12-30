@@ -414,19 +414,27 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		}
 		inboundEndpoint := GetInboundEndpoint(c)
 		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
-		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+		billingAPIKey, billingMapping, _ := resolveRouteFallbackBilling(
+			c.Request.Context(),
+			apiKey,
+			channelMapping,
+			selection,
+			routingModel,
+			h.gatewayService.ResolveChannelMappingAndRestrict,
+		)
+		quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 
 		upstreamModel := ""
 		if result != nil {
 			upstreamModel = result.UpstreamModel
 		}
 		sessionID := service.ExtractClientSessionID(c)
-		channelUsageFields := clientRequestedUsageFields(c, channelMapping, requestModel, upstreamModel)
+		channelUsageFields := clientRequestedUsageFields(c, billingMapping, requestModel, upstreamModel)
 		h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 				Result:             result,
-				APIKey:             apiKey,
-				User:               apiKey.User,
+				APIKey:             billingAPIKey,
+				User:               billingAPIKey.User,
 				Account:            account,
 				Subscription:       subscription,
 				InboundEndpoint:    inboundEndpoint,
@@ -442,8 +450,8 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				logger.L().With(
 					zap.String("component", "handler.openai_gateway.images"),
 					zap.Int64("user_id", subject.UserID),
-					zap.Int64("api_key_id", apiKey.ID),
-					zap.Any("group_id", apiKey.GroupID),
+					zap.Int64("api_key_id", billingAPIKey.ID),
+					zap.Any("group_id", billingAPIKey.GroupID),
 					zap.String("model", clientRequestModel),
 					zap.Int64("account_id", account.ID),
 				).Error("openai.images.record_usage_failed", zap.Error(err))

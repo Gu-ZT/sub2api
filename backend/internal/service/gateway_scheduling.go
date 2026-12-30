@@ -175,10 +175,32 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 // selectAccountWithLoadAwarenessRouteFallback 在每个候选分组上执行完整的负载感知选号。
 // 只有当前分组没有可用账号时才降级，避免绕过负载、模型和会话限制。
 func (s *GatewayService) selectAccountWithLoadAwarenessRouteFallback(ctx context.Context, candidates []int64, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, metadataUserID string, sub2apiUserID int64) (*AccountSelectionResult, error) {
+	origGroupID := derefGroupID(groupID)
 	// 单分组实现内部会调用普通选号入口，屏蔽候选 context 避免递归遍历。
 	routeCtx := context.WithValue(ctx, ctxkey.CandidateGroupIDs, nil)
-	return selectWithGroupRouteFallback(candidates, derefGroupID(groupID), func(candidateID int64) (*AccountSelectionResult, error) {
-		return s.selectAccountWithLoadAwarenessSingle(routeCtx, &candidateID, sessionHash, requestedModel, excludedIDs, metadataUserID, sub2apiUserID)
+	return selectWithGroupRouteFallback(candidates, origGroupID, func(candidateID int64) (*AccountSelectionResult, error) {
+		candCtx := routeCtx
+		candGroup := candidateGroupFromContext(ctx, candidateID)
+		if candidateID != origGroupID {
+			candCtx = WithoutCompositeRouteContext(candCtx)
+			candCtx = context.WithValue(candCtx, ctxkey.Group, candGroup)
+		}
+		if candGroup != nil && requestedModel != "" && candGroup.ModelAllowlistEnabled() && !candGroup.ModelAllowlist.Allows(requestedModel) {
+			return nil, fmt.Errorf("%w supporting model: %s (group model allowlist)", ErrNoAvailableAccounts, requestedModel)
+		}
+		sel, err := s.selectAccountWithLoadAwarenessSingle(candCtx, &candidateID, sessionHash, requestedModel, excludedIDs, metadataUserID, sub2apiUserID)
+		if err == nil && sel != nil && candidateID != origGroupID {
+			sel.EffectiveGroupID = candidateID
+			sel.RouteGroupFallback = true
+			if sel.EffectiveGroup == nil {
+				if candGroup != nil {
+					sel.EffectiveGroup = candGroup
+				} else if g, gErr := s.resolveGroupByID(candCtx, candidateID); gErr == nil {
+					sel.EffectiveGroup = g
+				}
+			}
+		}
+		return sel, err
 	})
 }
 

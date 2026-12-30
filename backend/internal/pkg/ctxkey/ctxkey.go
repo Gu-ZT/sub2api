@@ -94,4 +94,8 @@ const (
 	// CandidateGroupIDs 多分组路由 API Key 的候选分组序列（按优先级升序）。
 	// 由认证中间件设置，供网关在首选分组无可用账号时降级遍历。
 	CandidateGroupIDs Key = "ctx_candidate_group_ids"
+
+	// CandidateGroups 多分组路由 API Key 的候选分组映射（groupID -> *service.Group）。
+	// 由认证中间件设置，供调度与计费在降级到低优先级分组时直接复用分组元数据与费率。
+	CandidateGroups Key = "ctx_candidate_groups"
 )

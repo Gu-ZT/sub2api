@@ -312,6 +312,7 @@ type APIKeyService struct {
 	apiKeyRepo                APIKeyRepository
 	userRepo                  UserRepository
 	groupRepo                 GroupRepository
+	accountRepo               AccountRepository
 	userSubRepo               UserSubscriptionRepository
 	userGroupRateRepo         UserGroupRateRepository
 	cache                     APIKeyCache
@@ -393,6 +394,11 @@ func (s *APIKeyService) SetRateLimitCacheInvalidator(inv RateLimitCacheInvalidat
 
 func (s *APIKeyService) SetConcurrencyService(concurrencyService *ConcurrencyService) {
 	s.concurrencyService = concurrencyService
+}
+
+// SetAccountRepo 注入可选的账号仓储，供多分组路由按模型支持情况跳过不提供目标模型的高优先级分组。
+func (s *APIKeyService) SetAccountRepo(accountRepo AccountRepository) {
+	s.accountRepo = accountRepo
 }
 
 func (s *APIKeyService) compileAPIKeyIPRules(apiKey *APIKey) {

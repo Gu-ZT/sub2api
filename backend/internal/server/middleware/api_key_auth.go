@@ -166,11 +166,15 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			return
 		}
 		// 多分组路由解析：若 API Key 配置了多分组路由（GroupRoutes 非空），
-		// 按「优先级 + 会话粘性」解析本次请求应使用的分组，覆盖单分组字段，
+		// 按「优先级 + 模型支持 + 会话粘性」解析本次请求应使用的分组，覆盖单分组字段，
 		// 并把候选分组序列注入上下文，供网关在首选分组无可用账号时降级遍历。
 		if len(apiKey.GroupRoutes) > 0 {
+			requestedModels, ok := extractRequestModelCandidates(c)
+			if !ok {
+				return
+			}
 			routeSessionID := strings.TrimSpace(c.GetHeader("x-session-id"))
-			routedGroupID, routedGroup, candidates, resolveErr := apiKeyService.ResolveAPIKeyRoutingGroup(c.Request.Context(), apiKey, routeSessionID)
+			routedGroupID, routedGroup, candidates, candidateGroups, resolveErr := apiKeyService.ResolveAPIKeyRoutingGroupForModels(c.Request.Context(), apiKey, routeSessionID, requestedModels)
 			if resolveErr == nil && routedGroupID > 0 {
 				gid := routedGroupID
 				apiKey.GroupID = &gid
@@ -178,10 +182,14 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 					apiKey.Group = routedGroup
 				}
 				setGroupContext(c, routedGroup)
+				routeCtx := c.Request.Context()
 				if len(candidates) > 0 {
-					routeCtx := context.WithValue(c.Request.Context(), ctxkey.CandidateGroupIDs, candidates)
-					c.Request = c.Request.WithContext(routeCtx)
+					routeCtx = context.WithValue(routeCtx, ctxkey.CandidateGroupIDs, candidates)
 				}
+				if len(candidateGroups) > 0 {
+					routeCtx = context.WithValue(routeCtx, ctxkey.CandidateGroups, candidateGroups)
+				}
+				c.Request = c.Request.WithContext(routeCtx)
 			}
 		}
 		if abortIfAPIKeyGroupUnavailable(c, apiKey) {

@@ -49,25 +49,9 @@ func GroupModelAllowlist() gin.HandlerFunc {
 		}
 		// models 收集该请求全部可被下游解析器绑定到的模型值（路径参数/查询参数
 		// 单值；请求体候选集含重复键与大小写变体），逐一校验，任一未命中即拒绝。
-		var models []string
-		if model := groupModelAllowlistModelFromParams(c); model != "" {
-			models = []string{model}
-		} else {
-			switch c.Request.Method {
-			case http.MethodPost, http.MethodPut, http.MethodPatch:
-				candidates, done := groupModelAllowlistModelsFromBody(c)
-				if !done {
-					// 请求体读取失败（如超限 413）已写出响应。
-					return
-				}
-				models = candidates
-			}
-			if len(models) == 0 {
-				// Grok Realtime 升级请求把模型固定在查询参数里。
-				if model := strings.TrimSpace(c.Query("model")); model != "" {
-					models = []string{model}
-				}
-			}
+		models, ok := extractRequestModelCandidates(c)
+		if !ok {
+			return
 		}
 
 		blocked := ""
@@ -87,6 +71,37 @@ func GroupModelAllowlist() gin.HandlerFunc {
 		groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this group", blocked))
 		c.Abort()
 	}
+}
+
+// extractRequestModelCandidates 从路由参数、请求体（通过 PrereadBody 无损回填）或查询参数
+// 中提取本次请求的全部候选模型名。返回 (models, ok)；ok 为 false 表示读体失败且已写出响应。
+func extractRequestModelCandidates(c *gin.Context) ([]string, bool) {
+	if c == nil || c.Request == nil {
+		return nil, true
+	}
+	if isResponsesWebSocketRoute(c) || isStagedFilesUploadRoute(c) {
+		return nil, true
+	}
+	if model := groupModelAllowlistModelFromParams(c); model != "" {
+		return []string{model}, true
+	}
+	var models []string
+	switch c.Request.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch:
+		candidates, done := groupModelAllowlistModelsFromBody(c)
+		if !done {
+			// 请求体读取失败（如超限 413）已写出响应。
+			return nil, false
+		}
+		models = candidates
+	}
+	if len(models) == 0 {
+		// Grok Realtime 升级请求把模型固定在查询参数里。
+		if model := strings.TrimSpace(c.Query("model")); model != "" {
+			models = []string{model}
+		}
+	}
+	return models, true
 }
 
 // isResponsesWebSocketRoute 判断当前请求是否命中 OpenAI Responses WebSocket

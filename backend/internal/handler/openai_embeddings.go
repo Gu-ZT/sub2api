@@ -274,15 +274,23 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 		clientIP := ip.GetClientIP(c)
 		inboundEndpoint := GetInboundEndpoint(c)
 		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
-		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+		billingAPIKey, billingMapping, _ := resolveRouteFallbackBilling(
+			c.Request.Context(),
+			apiKey,
+			channelMapping,
+			selection,
+			reqModel,
+			h.gatewayService.ResolveChannelMappingAndRestrict,
+		)
+		quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 		sessionID := service.ExtractClientSessionID(c)
 
-		channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
+		channelUsageFields := clientRequestedUsageFields(c, billingMapping, reqModel, result.UpstreamModel)
 		h.submitOpenAIUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 				Result:             result,
-				APIKey:             apiKey,
-				User:               apiKey.User,
+				APIKey:             billingAPIKey,
+				User:               billingAPIKey.User,
 				Account:            account,
 				Subscription:       subscription,
 				InboundEndpoint:    inboundEndpoint,
@@ -298,8 +306,8 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 				logger.L().With(
 					zap.String("component", "handler.openai_gateway.embeddings"),
 					zap.Int64("user_id", subject.UserID),
-					zap.Int64("api_key_id", apiKey.ID),
-					zap.Any("group_id", apiKey.GroupID),
+					zap.Int64("api_key_id", billingAPIKey.ID),
+					zap.Any("group_id", billingAPIKey.GroupID),
 					zap.String("model", reqModel),
 					zap.Int64("account_id", account.ID),
 				).Error("openai_embeddings.record_usage_failed", zap.Error(err))

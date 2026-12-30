@@ -555,11 +555,19 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			inboundEndpoint := GetInboundEndpoint(c)
 			upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
 
-			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+			billingAPIKey, effectiveBillingMapping, _ := resolveRouteFallbackBilling(
+				c.Request.Context(),
+				apiKey,
+				billingChannelMapping,
+				selection,
+				reqModel,
+				h.gatewayService.ResolveChannelMappingAndRestrict,
+			)
+			quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 			// 池请求按选中平台计量 user×platform 配额（attempt ctx 携带 resolved
 			// 平台）；非池保持准入语义不变。
 			if isPoolAttempt {
-				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, apiKey)
+				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, billingAPIKey)
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			cyberBlocked := service.GetOpsCyberPolicy(c) != nil
@@ -567,13 +575,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				result,
 				service.RequestedReasoningEffortFromContextForModels(c.Request.Context(), result.UpstreamModel, result.Model),
 			)
-			channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
+			channelUsageFields := clientRequestedUsageFields(c, effectiveBillingMapping, reqModel, result.UpstreamModel)
 			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
 					QuotaPlatform:      quotaPlatform,
-					APIKey:             apiKey,
-					User:               apiKey.User,
+					APIKey:             billingAPIKey,
+					User:               billingAPIKey.User,
 					Account:            account,
 					Subscription:       subscription,
 					PricingAt:          pricingAt,

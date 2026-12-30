@@ -714,9 +714,13 @@ type AccountSelectionResult struct {
 	// 局部 ctx 上，handler 必须经 ContextWithSelectionProfitGate 重放后才能在
 	// 调度栈之外做抢槽后终检与准入后粘性绑定。
 	profitGate *openAIProfitControlGate
-	// EffectiveGroup 与 SelectionCtx 携带 ClaudeCodeOnly 降级切换后实际生效的分组与选号上下文。
-	EffectiveGroup *Group
-	SelectionCtx   context.Context
+	// EffectiveGroup 与 SelectionCtx 携带 ClaudeCodeOnly 或多分组路由降级切换后实际生效的分组与选号上下文。
+	EffectiveGroup   *Group
+	EffectiveGroupID int64
+	SelectionCtx     context.Context
+	// RouteGroupFallback 标记本次选号是否由多分组路由（CandidateGroupIDs）降级到非初始分组。
+	// 与 ClaudeCodeOnly 降级不同，多分组路由降级时计费与渠道归因必须归属到实际选中的 EffectiveGroup。
+	RouteGroupFallback bool
 }
 
 // ProfitGateActive 报告本次选号是否处于利润门之下。

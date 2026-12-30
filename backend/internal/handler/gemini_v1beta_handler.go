@@ -848,16 +848,24 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
 		// ForceCacheBilling 提前拍成标量，避免 worker 闭包保活 failover 状态里的响应体。
 		forceCacheBilling := fs.ForceCacheBillingFor(account.ID)
-		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+		billingAPIKey, billingMapping, _ := resolveRouteFallbackBilling(
+			c.Request.Context(),
+			apiKey,
+			channelMapping,
+			selection,
+			reqModel,
+			h.gatewayService.ResolveChannelMappingAndRestrict,
+		)
+		quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 		sessionID := service.ExtractClientSessionID(c)
 		// 长上下文阶梯由目录数据驱动，统一在计费路径内生效，入口无需声明。
-		channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
+		channelUsageFields := clientRequestedUsageFields(c, billingMapping, reqModel, result.UpstreamModel)
 		h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 				Result:             result,
 				QuotaPlatform:      quotaPlatform,
-				APIKey:             apiKey,
-				User:               apiKey.User,
+				APIKey:             billingAPIKey,
+				User:               billingAPIKey.User,
 				Account:            account,
 				Subscription:       subscription,
 				PricingAt:          pricingAt,
@@ -874,7 +882,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				logger.L().With(
 					zap.String("component", "handler.gemini_v1beta.models"),
 					zap.Int64("user_id", authSubject.UserID),
-					zap.Int64("api_key_id", apiKey.ID),
+					zap.Int64("api_key_id", billingAPIKey.ID),
 					zap.Any("group_id", apiKey.GroupID),
 					zap.String("model", modelName),
 					zap.Int64("account_id", account.ID),

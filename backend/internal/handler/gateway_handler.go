@@ -1231,19 +1231,27 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				forceCacheBilling := fs.ForceCacheBillingFor(account.ID)
 				// 池请求按选中平台计量 user×platform 配额（attempt ctx 携带 resolved
 				// 平台）；非池保持准入语义不变。
-				quotaPlatform := service.QuotaPlatform(c.Request.Context(), currentAPIKey)
+				billingAPIKey, effectiveBillingMapping, _ := resolveRouteFallbackBilling(
+					c.Request.Context(),
+					currentAPIKey,
+					billingChannelMapping,
+					selection,
+					reqModel,
+					h.gatewayService.ResolveChannelMappingAndRestrict,
+				)
+				quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 				if isPoolAttempt {
-					quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, currentAPIKey)
+					quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, billingAPIKey)
 				}
 				sessionID := service.ExtractClientSessionID(c)
 				cyberBlocked := service.GetOpsCyberPolicy(c) != nil
-				channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
+				channelUsageFields := clientRequestedUsageFields(c, effectiveBillingMapping, reqModel, result.UpstreamModel)
 				h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 					if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 						Result:             result,
 						QuotaPlatform:      quotaPlatform,
-						APIKey:             currentAPIKey,
-						User:               currentAPIKey.User,
+						APIKey:             billingAPIKey,
+						User:               billingAPIKey.User,
 						Account:            account,
 						Subscription:       currentSubscription,
 						PricingAt:          pricingAt,
@@ -1261,8 +1269,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						logger.L().With(
 							zap.String("component", "handler.gateway.messages"),
 							zap.Int64("user_id", subject.UserID),
-							zap.Int64("api_key_id", currentAPIKey.ID),
-							zap.Any("group_id", currentAPIKey.GroupID),
+							zap.Int64("api_key_id", billingAPIKey.ID),
+							zap.Any("group_id", billingAPIKey.GroupID),
 							zap.String("model", reqModel),
 							zap.Int64("account_id", account.ID),
 						).Error("gateway.record_usage_failed", zap.Error(err))

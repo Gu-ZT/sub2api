@@ -1472,8 +1472,27 @@ func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) selectOpenAIAccountWithLoadAwarenessRouteFallback(ctx context.Context, candidates []int64, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*AccountSelectionResult, error) {
-	return selectWithGroupRouteFallback(candidates, derefGroupID(groupID), func(candidateID int64) (*AccountSelectionResult, error) {
-		return s.selectAccountWithLoadAwarenessSingle(ctx, &candidateID, sessionHash, requestedModel, excludedIDs)
+	origGroupID := derefGroupID(groupID)
+	routeCtx := context.WithValue(ctx, ctxkey.CandidateGroupIDs, nil)
+	return selectWithGroupRouteFallback(candidates, origGroupID, func(candidateID int64) (*AccountSelectionResult, error) {
+		candCtx := routeCtx
+		candGroup := candidateGroupFromContext(ctx, candidateID)
+		if candidateID != origGroupID {
+			candCtx = WithoutCompositeRouteContext(candCtx)
+			candCtx = context.WithValue(candCtx, ctxkey.Group, candGroup)
+		}
+		if candGroup != nil && requestedModel != "" && candGroup.ModelAllowlistEnabled() && !candGroup.ModelAllowlist.Allows(requestedModel) {
+			return nil, fmt.Errorf("%w supporting model: %s (group model allowlist)", ErrNoAvailableAccounts, requestedModel)
+		}
+		sel, err := s.selectAccountWithLoadAwarenessSingle(candCtx, &candidateID, sessionHash, requestedModel, excludedIDs)
+		if err == nil && sel != nil && candidateID != origGroupID {
+			sel.EffectiveGroupID = candidateID
+			sel.RouteGroupFallback = true
+			if sel.EffectiveGroup == nil && candGroup != nil {
+				sel.EffectiveGroup = candGroup
+			}
+		}
+		return sel, err
 	})
 }
 
@@ -2173,11 +2192,20 @@ func (s *OpenAIGatewayService) newSelectionResult(ctx context.Context, groupID *
 	if err != nil {
 		return nil, err
 	}
+	var effectiveGroup *Group
+	if ctx != nil {
+		if g, ok := ctx.Value(ctxkey.Group).(*Group); ok && g != nil {
+			effectiveGroup = g
+		}
+	}
 	return attachSelectionProfitGate(ctx, &AccountSelectionResult{
-		Account:     hydrated,
-		Acquired:    acquired,
-		ReleaseFunc: release,
-		WaitPlan:    waitPlan,
+		Account:          hydrated,
+		Acquired:         acquired,
+		ReleaseFunc:      release,
+		WaitPlan:         waitPlan,
+		EffectiveGroup:   effectiveGroup,
+		EffectiveGroupID: derefGroupID(groupID),
+		SelectionCtx:     ctx,
 	}), nil
 }
 

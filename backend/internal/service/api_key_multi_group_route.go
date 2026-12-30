@@ -19,6 +19,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 )
 
 // APIKeyGroupRoute 表示 API Key 的一条分组路由。
@@ -200,41 +202,172 @@ func selectWithGroupRouteFallback[T any](candidates []int64, current int64, sele
 // 同一优先级内按会话 ID 稳定选择（会话粘性）。
 // 当 API Key 未配置多分组路由（GroupRoutes 为空）时，直接返回原单分组。
 func (s *APIKeyService) ResolveAPIKeyRoutingGroup(ctx context.Context, apiKey *APIKey, sessionID string) (int64, *Group, []int64, error) {
+	gid, group, candidates, _, err := s.ResolveAPIKeyRoutingGroupForModels(ctx, apiKey, sessionID, nil)
+	return gid, group, candidates, err
+}
+
+// candidateGroupFromContext 从上下文中读取多分组路由预加载的候选分组对象。
+func candidateGroupFromContext(ctx context.Context, groupID int64) *Group {
+	if ctx == nil || groupID <= 0 {
+		return nil
+	}
+	groups, ok := ctx.Value(ctxkey.CandidateGroups).(map[int64]*Group)
+	if !ok || len(groups) == 0 {
+		return nil
+	}
+	return groups[groupID]
+}
+
+// ResolveAPIKeyRoutingGroupForModels 在多分组路由解析时同时检查目标模型是否由高优先级分组提供：
+//   - 分组必须处于激活状态（非 deleted 且 active）；
+//   - 若请求携带模型名：
+//     1. 分组开启 ModelAllowlist 时，所有候选模型名必须全部被白名单允许；
+//     2. 非 composite 单平台分组且已注入 accountRepo 时，组内至少存在一个可调度账号支持所请求的模型。
+//
+// 高优先级分组不提供目标模型时直接降级到下一优先级分组；
+// 若所有分组都不提供目标模型，则回退到「仅按分组激活状态」的最高优先级分组，
+// 以便后续中间件/handler 按既有协议返回 404 model_not_found。
+func (s *APIKeyService) ResolveAPIKeyRoutingGroupForModels(ctx context.Context, apiKey *APIKey, sessionID string, requestedModels []string) (int64, *Group, []int64, map[int64]*Group, error) {
 	if apiKey == nil || len(apiKey.GroupRoutes) == 0 {
 		if apiKey == nil {
-			return 0, nil, nil, nil
+			return 0, nil, nil, nil, nil
 		}
 		var candidates []int64
 		if apiKey.GroupID != nil && *apiKey.GroupID > 0 {
 			candidates = []int64{*apiKey.GroupID}
 		}
-		return derefGroupID(apiKey.GroupID), apiKey.Group, candidates, nil
+		return derefGroupID(apiKey.GroupID), apiKey.Group, candidates, nil, nil
 	}
 
-	availability := func(groupID int64) bool {
+	// 清洗请求模型列表。
+	models := make([]string, 0, len(requestedModels))
+	for _, m := range requestedModels {
+		if trimmed := strings.TrimSpace(m); trimmed != "" {
+			models = append(models, trimmed)
+		}
+	}
+
+	// 缓存单次请求内已加载的分组对象，避免对同一 groupID 重复查询数据库。
+	groupCache := make(map[int64]*Group, len(apiKey.GroupRoutes))
+	loadGroup := func(groupID int64) *Group {
+		if g, ok := groupCache[groupID]; ok {
+			return g
+		}
 		g, err := s.groupRepo.GetByIDLite(ctx, groupID)
 		if err != nil || g == nil {
-			return false
+			groupCache[groupID] = nil
+			return nil
 		}
-		if strings.EqualFold(g.Status, "deleted") {
+		groupCache[groupID] = g
+		return g
+	}
+
+	isGroupActive := func(groupID int64) bool {
+		g := loadGroup(groupID)
+		if g == nil || strings.EqualFold(g.Status, "deleted") {
 			return false
 		}
 		return g.IsActive()
 	}
 
-	selected := SelectGroupForSession(apiKey.GroupRoutes, sessionID, availability)
-	candidates := routeCandidateIDs(apiKey.GroupRoutes)
+	modelSupportedCache := make(map[int64]bool, len(apiKey.GroupRoutes))
+	isGroupAvailableForModels := func(groupID int64) bool {
+		if cached, ok := modelSupportedCache[groupID]; ok {
+			return cached
+		}
+		if !isGroupActive(groupID) {
+			modelSupportedCache[groupID] = false
+			return false
+		}
+		if len(models) == 0 {
+			modelSupportedCache[groupID] = true
+			return true
+		}
+		g := loadGroup(groupID)
+		if g.ModelAllowlistEnabled() {
+			for _, m := range models {
+				if !g.ModelAllowlist.Allows(m) {
+					modelSupportedCache[groupID] = false
+					return false
+				}
+			}
+		}
+		if s.accountRepo != nil && g.Platform != "" && g.Platform != PlatformComposite {
+			useMixed := g.Platform == PlatformAnthropic || g.Platform == PlatformGemini
+			platforms := []string{g.Platform}
+			if useMixed {
+				platforms = append(platforms, PlatformAntigravity)
+			}
+			gid := g.ID
+			accounts, err := s.accountRepo.ListModelAvailabilityCandidates(ctx, &gid, platforms, false)
+			if err == nil {
+				supported := false
+				for i := range accounts {
+					acc := &accounts[i]
+					if useMixed && acc.Platform == PlatformAntigravity && !acc.IsMixedSchedulingEnabled() {
+						continue
+					}
+					allMatched := true
+					for _, m := range models {
+						if !acc.IsModelSupported(m) {
+							allMatched = false
+							break
+						}
+					}
+					if allMatched {
+						supported = true
+						break
+					}
+				}
+				if !supported {
+					modelSupportedCache[groupID] = false
+					return false
+				}
+			}
+		}
+		modelSupportedCache[groupID] = true
+		return true
+	}
+
+	allCandidates := routeCandidateIDs(apiKey.GroupRoutes)
+	selected := SelectGroupForSession(apiKey.GroupRoutes, sessionID, isGroupAvailableForModels)
+	candidates := allCandidates
+	if len(models) > 0 && selected > 0 {
+		filtered := make([]int64, 0, len(allCandidates))
+		for _, cid := range allCandidates {
+			if isGroupAvailableForModels(cid) {
+				filtered = append(filtered, cid)
+			}
+		}
+		if len(filtered) > 0 {
+			candidates = filtered
+		}
+	}
+
+	// 若带有模型筛选时没有任何分组满足模型支持，则退回仅按激活状态选择，
+	// 保证下游中间件/handler 仍可返回标准的 404 model_not_found。
+	if selected == 0 && len(models) > 0 {
+		selected = SelectGroupForSession(apiKey.GroupRoutes, sessionID, isGroupActive)
+	}
 	if selected == 0 {
 		// 所有路由分组均不可用：退回原单分组（若存在）以保持现有行为。
 		if apiKey.GroupID != nil && *apiKey.GroupID > 0 {
-			return *apiKey.GroupID, apiKey.Group, candidates, nil
+			return *apiKey.GroupID, apiKey.Group, candidates, groupCache, nil
 		}
-		return 0, nil, candidates, nil
+		return 0, nil, candidates, groupCache, nil
+	}
+
+	// 确保候选分组都在 groupCache 中可用（SelectGroupForSession 在高优先级命中时不会加载低优先级分组）。
+	for _, cid := range candidates {
+		_ = loadGroup(cid)
 	}
 
 	var group *Group
 	if g, err := s.groupRepo.GetByID(ctx, selected); err == nil {
 		group = g
+		groupCache[selected] = g
+	} else if cached := loadGroup(selected); cached != nil {
+		group = cached
 	}
-	return selected, group, candidates, nil
+	return selected, group, candidates, groupCache, nil
 }

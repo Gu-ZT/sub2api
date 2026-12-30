@@ -331,15 +331,23 @@ func (h *GatewayHandler) GeminiV1BetaInteractions(c *gin.Context) {
 		inboundEndpoint := GetInboundEndpoint(c)
 		upstreamEndpoint := GetUpstreamEndpoint(c, account.Platform)
 		forceCacheBilling := fs.ForceCacheBillingFor(account.ID)
-		quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+		billingAPIKey, billingMapping, _ := resolveRouteFallbackBilling(
+			c.Request.Context(),
+			apiKey,
+			channelMapping,
+			selection,
+			reqModel,
+			h.gatewayService.ResolveChannelMappingAndRestrict,
+		)
+		quotaPlatform := service.QuotaPlatform(c.Request.Context(), billingAPIKey)
 		sessionID := service.ExtractClientSessionID(c)
-		channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
+		channelUsageFields := clientRequestedUsageFields(c, billingMapping, reqModel, result.UpstreamModel)
 		h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 				Result:             result,
 				QuotaPlatform:      quotaPlatform,
-				APIKey:             apiKey,
-				User:               apiKey.User,
+				APIKey:             billingAPIKey,
+				User:               billingAPIKey.User,
 				Account:            account,
 				Subscription:       subscription,
 				PricingAt:          pricingAt,
@@ -356,8 +364,8 @@ func (h *GatewayHandler) GeminiV1BetaInteractions(c *gin.Context) {
 				logger.L().With(
 					zap.String("component", "handler.gemini_v1beta.interactions"),
 					zap.Int64("user_id", authSubject.UserID),
-					zap.Int64("api_key_id", apiKey.ID),
-					zap.Any("group_id", apiKey.GroupID),
+					zap.Int64("api_key_id", billingAPIKey.ID),
+					zap.Any("group_id", billingAPIKey.GroupID),
 					zap.String("model", modelName),
 					zap.Int64("account_id", account.ID),
 				).Error("gemini.interactions.record_usage_failed", zap.Error(err))

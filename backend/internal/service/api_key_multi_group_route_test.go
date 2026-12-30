@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -193,5 +194,188 @@ func TestFirstAPIKeyGroupRoute_UnsortedInput(t *testing.T) {
 	first, ok := FirstAPIKeyGroupRoute(routes)
 	if !ok || first.GroupID != 42 {
 		t.Fatalf("expected 42 (priority 1, smallest group id), got (%d, %v)", first.GroupID, ok)
+	}
+}
+
+type multiGroupRouteStubGroupRepo struct {
+	GroupRepository
+	groups map[int64]*Group
+}
+
+func (r *multiGroupRouteStubGroupRepo) GetByID(_ context.Context, id int64) (*Group, error) {
+	if g, ok := r.groups[id]; ok {
+		return g, nil
+	}
+	return nil, ErrGroupNotFound
+}
+
+func (r *multiGroupRouteStubGroupRepo) GetByIDLite(ctx context.Context, id int64) (*Group, error) {
+	return r.GetByID(ctx, id)
+}
+
+type multiGroupRouteStubAccountRepo struct {
+	AccountRepository
+	accountsByGroup map[int64][]Account
+}
+
+func (r *multiGroupRouteStubAccountRepo) ListModelAvailabilityCandidates(
+	_ context.Context,
+	groupID *int64,
+	_ []string,
+	_ bool,
+) ([]Account, error) {
+	if groupID == nil {
+		return nil, nil
+	}
+	return r.accountsByGroup[*groupID], nil
+}
+
+func TestResolveAPIKeyRoutingGroupForModels_AllowlistFallbackToLowerPriority(t *testing.T) {
+	groupRepo := &multiGroupRouteStubGroupRepo{
+		groups: map[int64]*Group{
+			10: {
+				ID:             10,
+				Status:         StatusActive,
+				Platform:       PlatformOpenAI,
+				RateMultiplier: 2.0,
+				ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-4o"}},
+			},
+			20: {
+				ID:             20,
+				Status:         StatusActive,
+				Platform:       PlatformOpenAI,
+				RateMultiplier: 0.5,
+				ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-5.4"}},
+			},
+		},
+	}
+	svc := &APIKeyService{groupRepo: groupRepo}
+	key := &APIKey{
+		ID: 1,
+		GroupRoutes: []APIKeyGroupRoute{
+			{GroupID: 10, Priority: 1},
+			{GroupID: 20, Priority: 2},
+		},
+	}
+
+	gid, group, candidates, candGroups, err := svc.ResolveAPIKeyRoutingGroupForModels(
+		context.Background(), key, "sess-1", []string{"gpt-5.4"},
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gid != 20 || group == nil || group.ID != 20 || group.RateMultiplier != 0.5 {
+		t.Fatalf("expected fallback to group 20 (rate 0.5), got gid=%d group=%+v", gid, group)
+	}
+	if len(candidates) != 1 || candidates[0] != 20 {
+		t.Fatalf("expected filtered candidates [20], got %v", candidates)
+	}
+	if candGroups[20] == nil {
+		t.Fatalf("expected candidateGroups to include group 20")
+	}
+}
+
+func TestResolveAPIKeyRoutingGroupForModels_AccountModelSupportFallbackToLowerPriority(t *testing.T) {
+	groupRepo := &multiGroupRouteStubGroupRepo{
+		groups: map[int64]*Group{
+			10: {
+				ID:             10,
+				Status:         StatusActive,
+				Platform:       PlatformOpenAI,
+				RateMultiplier: 2.0,
+			},
+			20: {
+				ID:             20,
+				Status:         StatusActive,
+				Platform:       PlatformOpenAI,
+				RateMultiplier: 0.5,
+			},
+		},
+	}
+	accountRepo := &multiGroupRouteStubAccountRepo{
+		accountsByGroup: map[int64][]Account{
+			10: {
+				{
+					ID:          101,
+					Platform:    PlatformOpenAI,
+					Type:        AccountTypeAPIKey,
+					Status:      StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{"gpt-4o": "gpt-4o"},
+					},
+				},
+			},
+			20: {
+				{
+					ID:          201,
+					Platform:    PlatformOpenAI,
+					Type:        AccountTypeAPIKey,
+					Status:      StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"},
+					},
+				},
+			},
+		},
+	}
+	svc := &APIKeyService{groupRepo: groupRepo, accountRepo: accountRepo}
+	key := &APIKey{
+		ID: 1,
+		GroupRoutes: []APIKeyGroupRoute{
+			{GroupID: 10, Priority: 1},
+			{GroupID: 20, Priority: 2},
+		},
+	}
+
+	gid, group, candidates, _, err := svc.ResolveAPIKeyRoutingGroupForModels(
+		context.Background(), key, "sess-1", []string{"gpt-5.4"},
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gid != 20 || group == nil || group.ID != 20 {
+		t.Fatalf("expected fallback to group 20 when group 10 accounts lack model, got gid=%d group=%+v", gid, group)
+	}
+	if len(candidates) != 1 || candidates[0] != 20 {
+		t.Fatalf("expected filtered candidates [20], got %v", candidates)
+	}
+}
+
+func TestResolveAPIKeyRoutingGroupForModels_NoGroupSupportsModelFallsBackToActiveHighPriority(t *testing.T) {
+	groupRepo := &multiGroupRouteStubGroupRepo{
+		groups: map[int64]*Group{
+			10: {
+				ID:             10,
+				Status:         StatusActive,
+				Platform:       PlatformOpenAI,
+				ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-4o"}},
+			},
+			20: {
+				ID:             20,
+				Status:         StatusActive,
+				Platform:       PlatformOpenAI,
+				ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-5"}},
+			},
+		},
+	}
+	svc := &APIKeyService{groupRepo: groupRepo}
+	key := &APIKey{
+		ID: 1,
+		GroupRoutes: []APIKeyGroupRoute{
+			{GroupID: 10, Priority: 1},
+			{GroupID: 20, Priority: 2},
+		},
+	}
+
+	gid, group, _, _, err := svc.ResolveAPIKeyRoutingGroupForModels(
+		context.Background(), key, "sess-1", []string{"non-existent-model"},
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gid != 10 || group == nil || group.ID != 10 {
+		t.Fatalf("expected fallback to active highest-priority group 10 for standard 404, got gid=%d", gid)
 	}
 }

@@ -2344,8 +2344,26 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerWithRoutes(
 			selection *AccountSelectionResult
 			decision  OpenAIAccountScheduleDecision
 		}
-		result, err := selectWithGroupRouteFallback(candidates, derefGroupID(groupID), func(candidateID int64) (routeResult, error) {
-			selection, decision, selectErr := s.selectAccountWithSchedulerBySize(ctx, &candidateID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+		origGroupID := derefGroupID(groupID)
+		routeCtx := context.WithValue(ctx, ctxkey.CandidateGroupIDs, nil)
+		result, err := selectWithGroupRouteFallback(candidates, origGroupID, func(candidateID int64) (routeResult, error) {
+			candCtx := routeCtx
+			candGroup := candidateGroupFromContext(ctx, candidateID)
+			if candidateID != origGroupID {
+				candCtx = WithoutCompositeRouteContext(candCtx)
+				candCtx = context.WithValue(candCtx, ctxkey.Group, candGroup)
+			}
+			if candGroup != nil && requestedModel != "" && candGroup.ModelAllowlistEnabled() && !candGroup.ModelAllowlist.Allows(requestedModel) {
+				return routeResult{}, fmt.Errorf("%w supporting model: %s (group model allowlist)", ErrNoAvailableAccounts, requestedModel)
+			}
+			selection, decision, selectErr := s.selectAccountWithSchedulerBySize(candCtx, &candidateID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+			if selectErr == nil && selection != nil && candidateID != origGroupID {
+				selection.EffectiveGroupID = candidateID
+				selection.RouteGroupFallback = true
+				if selection.EffectiveGroup == nil && candGroup != nil {
+					selection.EffectiveGroup = candGroup
+				}
+			}
 			return routeResult{selection: selection, decision: decision}, selectErr
 		})
 		return result.selection, result.decision, err
