@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 )
 
 // UserAttributeService handles attribute management
@@ -203,6 +204,71 @@ func (s *UserAttributeService) UpdateUserAttributes(ctx context.Context, userID 
 	}
 
 	return s.valueRepo.UpsertBatch(ctx, userID, inputs)
+}
+
+// ValidatePresetUserAttributes 校验邀请码预设中提供的自定义属性。
+// 与 UpdateUserAttributes 不同，此处允许省略其他未配置的必填属性。
+func (s *UserAttributeService) ValidatePresetUserAttributes(ctx context.Context, inputs []UpdateUserAttributeInput) error {
+	if len(inputs) == 0 {
+		return nil
+	}
+	defs, err := s.defRepo.List(ctx, true)
+	if err != nil {
+		return fmt.Errorf("list definitions: %w", err)
+	}
+	defMap := make(map[int64]*UserAttributeDefinition, len(defs))
+	for i := range defs {
+		defMap[defs[i].ID] = &defs[i]
+	}
+	for _, input := range inputs {
+		if isBlankPresetAttributeValue(input.Value) {
+			continue
+		}
+		def, ok := defMap[input.AttributeID]
+		if !ok {
+			return ErrAttributeDefinitionNotFound
+		}
+		if err := s.validateValue(def, input.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ApplyPresetUserAttributes 在用户通过邀请码注册后写入预设自定义属性。
+// 已禁用、已删除或校验不再合法的属性项会被跳过并记录日志，避免阻断注册。
+func (s *UserAttributeService) ApplyPresetUserAttributes(ctx context.Context, userID int64, inputs []UpdateUserAttributeInput) error {
+	if len(inputs) == 0 || userID <= 0 {
+		return nil
+	}
+	defs, err := s.defRepo.List(ctx, true)
+	if err != nil {
+		return fmt.Errorf("list definitions: %w", err)
+	}
+	defMap := make(map[int64]*UserAttributeDefinition, len(defs))
+	for i := range defs {
+		defMap[defs[i].ID] = &defs[i]
+	}
+	validInputs := make([]UpdateUserAttributeInput, 0, len(inputs))
+	for _, input := range inputs {
+		if isBlankPresetAttributeValue(input.Value) {
+			continue
+		}
+		def, ok := defMap[input.AttributeID]
+		if !ok {
+			logger.LegacyPrintf("service.user_attribute", "skipped missing preset attribute definition: user_id=%d attribute_id=%d", userID, input.AttributeID)
+			continue
+		}
+		if err := s.validateValue(def, input.Value); err != nil {
+			logger.LegacyPrintf("service.user_attribute", "skipped invalid preset attribute value: user_id=%d attribute_id=%d err=%v", userID, input.AttributeID, err)
+			continue
+		}
+		validInputs = append(validInputs, input)
+	}
+	if len(validInputs) == 0 {
+		return nil
+	}
+	return s.valueRepo.UpsertBatch(ctx, userID, validInputs)
 }
 
 // validateValue validates a value against its definition

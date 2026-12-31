@@ -1260,16 +1260,78 @@ func (s *adminServiceImpl) ListRedeemCodes(ctx context.Context, page, pageSize i
 	if err != nil {
 		return nil, 0, err
 	}
+	if s.invitationPresetRepo != nil && len(codes) > 0 {
+		invitationIDs := make([]int64, 0)
+		for i := range codes {
+			if codes[i].Type == RedeemTypeInvitation {
+				invitationIDs = append(invitationIDs, codes[i].ID)
+			}
+		}
+		if len(invitationIDs) > 0 {
+			presets, presetErr := s.invitationPresetRepo.GetByRedeemCodeIDs(ctx, invitationIDs)
+			if presetErr != nil {
+				logger.LegacyPrintf("service.admin", "failed to load invitation presets for list: %v", presetErr)
+			} else {
+				for i := range codes {
+					if preset, ok := presets[codes[i].ID]; ok {
+						codes[i].InvitationPreset = preset
+					}
+				}
+			}
+		}
+	}
 	return codes, result.Total, nil
 }
 
 func (s *adminServiceImpl) GetRedeemCode(ctx context.Context, id int64) (*RedeemCode, error) {
-	return s.redeemCodeRepo.GetByID(ctx, id)
+	code, err := s.redeemCodeRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if code.Type == RedeemTypeInvitation && s.invitationPresetRepo != nil {
+		preset, presetErr := s.invitationPresetRepo.GetByRedeemCodeID(ctx, code.ID)
+		if presetErr != nil {
+			logger.LegacyPrintf("service.admin", "failed to load invitation preset (code_id=%d): %v", code.ID, presetErr)
+		} else {
+			code.InvitationPreset = preset
+		}
+	}
+	return code, nil
 }
 
 func (s *adminServiceImpl) GenerateRedeemCodes(ctx context.Context, input *GenerateRedeemCodesInput) ([]RedeemCode, error) {
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(time.Now()) {
 		return nil, ErrRedeemCodeExpired
+	}
+
+	preset, err := input.InvitationPreset.NormalizeAndValidate()
+	if err != nil {
+		return nil, err
+	}
+	if preset != nil && input.Type != RedeemTypeInvitation {
+		return nil, infraerrors.BadRequest("INVITATION_PRESET_ONLY_FOR_INVITATION", "invitation_preset is only supported for invitation codes")
+	}
+	if preset != nil {
+		if len(preset.CustomAttributes) > 0 && s.userAttributeService != nil {
+			if err := s.userAttributeService.ValidatePresetUserAttributes(ctx, preset.ToAttributeInputs()); err != nil {
+				return nil, err
+			}
+		}
+		groupIDSet := make(map[int64]struct{}, len(preset.AllowedGroups)+len(preset.GroupRates))
+		for _, gid := range preset.AllowedGroups {
+			groupIDSet[gid] = struct{}{}
+		}
+		for gid := range preset.GroupRates {
+			groupIDSet[gid] = struct{}{}
+		}
+		for gid := range groupIDSet {
+			if _, err := s.groupRepo.GetByID(ctx, gid); err != nil {
+				return nil, fmt.Errorf("group not found (%d): %w", gid, err)
+			}
+		}
+		if s.invitationPresetRepo == nil {
+			return nil, errors.New("invitation preset repository is not configured")
+		}
 	}
 
 	// 如果是订阅类型，验证必须有 GroupID
@@ -1288,6 +1350,7 @@ func (s *adminServiceImpl) GenerateRedeemCodes(ctx context.Context, input *Gener
 	}
 
 	codes := make([]RedeemCode, 0, input.Count)
+	codeIDs := make([]int64, 0, input.Count)
 	for i := 0; i < input.Count; i++ {
 		codeValue, err := GenerateRedeemCode()
 		if err != nil {
@@ -1311,7 +1374,20 @@ func (s *adminServiceImpl) GenerateRedeemCodes(ctx context.Context, input *Gener
 		if err := s.redeemCodeRepo.Create(ctx, &code); err != nil {
 			return nil, err
 		}
+		codeIDs = append(codeIDs, code.ID)
 		codes = append(codes, code)
+	}
+	if preset != nil {
+		if err := s.invitationPresetRepo.SaveBatch(ctx, codeIDs, preset); err != nil {
+			return nil, err
+		}
+		for i := range codes {
+			codes[i].InvitationPreset = preset
+		}
+		if preset.IsAdminRole() {
+			logger.LegacyPrintf("service.admin", "audit: admin invitation codes generated actor_admin_id=%d count=%d",
+				input.ActorAdminID, len(codes))
+		}
 	}
 	return codes, nil
 }

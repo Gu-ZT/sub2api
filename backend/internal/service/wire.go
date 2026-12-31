@@ -73,6 +73,9 @@ func ProvideAuthService(
 	affiliateService *AffiliateService,
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
 	mcpOAuthService *MCPOAuthService,
+	invitationPresetRepo InvitationPresetRepository,
+	userGroupRateRepo UserGroupRateRepository,
+	userAttributeService *UserAttributeService,
 ) *AuthService {
 	svc := NewAuthService(
 		entClient,
@@ -93,6 +96,70 @@ func ProvideAuthService(
 	svc.SetAliyunCaptchaService(aliyunCaptchaService)
 	if mcpOAuthService != nil {
 		svc.SetMCPGrantRevoker(mcpOAuthService)
+	}
+	svc.SetInvitationPresetDeps(invitationPresetRepo, userGroupRateRepo, userAttributeService)
+	return svc
+}
+
+// ProvideAdminService 创建 AdminService 并注入邀请码用户预设依赖，保持 NewAdminService 公开签名不变。
+func ProvideAdminService(
+	cfg *config.Config,
+	userRepo UserRepository,
+	groupRepo AdminGroupRepository,
+	accountRepo AdminAccountRepository,
+	proxyRepo ProxyRepository,
+	apiKeyRepo APIKeyRepository,
+	redeemCodeRepo RedeemCodeRepository,
+	userGroupRateRepo UserGroupRateRepository,
+	userRPMCache UserRPMCache,
+	billingCacheService *BillingCacheService,
+	proxyProber ProxyExitInfoProber,
+	proxyLatencyCache ProxyLatencyCache,
+	authCacheInvalidator APIKeyAuthCacheInvalidator,
+	entClient *dbent.Client,
+	settingService *SettingService,
+	defaultSubAssigner DefaultSubscriptionAssigner,
+	userSubRepo UserSubscriptionRepository,
+	privacyClientFactory PrivacyClientFactory,
+	runtimeBlocker AccountRuntimeBlocker,
+	affiliateService *AffiliateService,
+	compositeRouteRepo CompositeModelRouteRepository,
+	compositeResolver *CompositeRouteResolver,
+	channelCacheInvalidator ChannelCacheInvalidator,
+	billingService *BillingService,
+	userPlatformQuotaRepo UserPlatformQuotaRepository,
+	invitationPresetRepo InvitationPresetRepository,
+	userAttributeService *UserAttributeService,
+) AdminService {
+	svc := NewAdminService(
+		cfg,
+		userRepo,
+		groupRepo,
+		accountRepo,
+		proxyRepo,
+		apiKeyRepo,
+		redeemCodeRepo,
+		userGroupRateRepo,
+		userRPMCache,
+		billingCacheService,
+		proxyProber,
+		proxyLatencyCache,
+		authCacheInvalidator,
+		entClient,
+		settingService,
+		defaultSubAssigner,
+		userSubRepo,
+		privacyClientFactory,
+		runtimeBlocker,
+		affiliateService,
+		compositeRouteRepo,
+		compositeResolver,
+		channelCacheInvalidator,
+		billingService,
+		userPlatformQuotaRepo,
+	)
+	if impl, ok := svc.(*adminServiceImpl); ok {
+		impl.SetInvitationPresetDeps(invitationPresetRepo, userAttributeService)
 	}
 	return svc
 }
@@ -907,7 +974,7 @@ var ProviderSet = wire.NewSet(
 	NewBillingService,
 	ProvideBillingCacheService,
 	NewAnnouncementService,
-	NewAdminService,
+	ProvideAdminService,
 	NewGatewayService,
 	NewOpenAIGatewayService,
 	ProvideImageStorageSettingService,

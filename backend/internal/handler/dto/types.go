@@ -547,10 +547,24 @@ type RedeemCode struct {
 
 // AdminRedeemCode 是管理员接口使用的 redeem code DTO（包含 notes 等字段）。
 // 注意：普通用户接口不得返回 notes 等内部信息。
+// InvitationUserPreset 定义邀请码关联的用户预设 DTO。
+type InvitationUserPreset struct {
+	Username             *string            `json:"username,omitempty"`
+	Role                 *string            `json:"role,omitempty"`
+	Notes                *string            `json:"notes,omitempty"`
+	Concurrency          *int               `json:"concurrency,omitempty"`
+	RPMLimit             *int               `json:"rpm_limit,omitempty"`
+	CustomAttributes     map[int64]string   `json:"custom_attributes,omitempty"`
+	AllowedGroups        []int64            `json:"allowed_groups,omitempty"`
+	RestrictPublicGroups *bool              `json:"restrict_public_groups,omitempty"`
+	GroupRates           map[int64]*float64 `json:"group_rates,omitempty"`
+}
+
 type AdminRedeemCode struct {
 	RedeemCode
 
-	Notes string `json:"notes"`
+	Notes            string                `json:"notes"`
+	InvitationPreset *InvitationUserPreset `json:"invitation_preset,omitempty"`
 }
 
 type NullableTimeField struct {

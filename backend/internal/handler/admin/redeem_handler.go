@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -20,8 +21,11 @@ import (
 
 // RedeemHandler handles admin redeem code management
 type RedeemHandler struct {
-	adminService  service.AdminService
-	redeemService *service.RedeemService
+	adminService   service.AdminService
+	redeemService  *service.RedeemService
+	totpService    *service.TotpService
+	userService    *service.UserService
+	settingService *service.SettingService
 }
 
 // NewRedeemHandler creates a new admin redeem handler
@@ -32,15 +36,26 @@ func NewRedeemHandler(adminService service.AdminService, redeemService *service.
 	}
 }
 
+// SetStepUpDeps injects step-up 2FA dependencies for privileged invitation presets (admin role).
+func (h *RedeemHandler) SetStepUpDeps(totpService *service.TotpService, userService *service.UserService, settingService *service.SettingService) {
+	if h == nil {
+		return
+	}
+	h.totpService = totpService
+	h.userService = userService
+	h.settingService = settingService
+}
+
 // GenerateRedeemCodesRequest represents generate redeem codes request
 type GenerateRedeemCodesRequest struct {
-	Count         int        `json:"count" binding:"required,min=1,max=100"`
-	Type          string     `json:"type" binding:"required,oneof=balance concurrency subscription invitation"`
-	Value         float64    `json:"value"`
-	GroupID       *int64     `json:"group_id"`      // 订阅类型必填
-	ValidityDays  int        `json:"validity_days"` // 订阅类型使用，正数增加/负数退款扣减
-	ExpiresAt     *time.Time `json:"expires_at"`
-	ExpiresInDays *int       `json:"expires_in_days" binding:"omitempty,min=1,max=3650"`
+	Count            int                       `json:"count" binding:"required,min=1,max=100"`
+	Type             string                    `json:"type" binding:"required,oneof=balance concurrency subscription invitation"`
+	Value            float64                   `json:"value"`
+	GroupID          *int64                    `json:"group_id"`      // 订阅类型必填
+	ValidityDays     int                       `json:"validity_days"` // 订阅类型使用，正数增加/负数退款扣减
+	ExpiresAt        *time.Time                `json:"expires_at"`
+	ExpiresInDays    *int                      `json:"expires_in_days" binding:"omitempty,min=1,max=3650"`
+	InvitationPreset *dto.InvitationUserPreset `json:"invitation_preset,omitempty"`
 }
 
 // CreateAndRedeemCodeRequest represents creating a fixed code and redeeming it for a target user.
@@ -142,14 +157,23 @@ func (h *RedeemHandler) Generate(c *gin.Context) {
 		return
 	}
 
+	// 生成可提升注册用户为管理员的邀请码属权限敏感操作，需通过 step-up 2FA 验证。
+	if req.Type == service.RedeemTypeInvitation && req.InvitationPreset != nil && req.InvitationPreset.Role != nil && strings.TrimSpace(*req.InvitationPreset.Role) == service.RoleAdmin {
+		if !middleware.EnforceStepUp(c, h.totpService, h.userService, h.settingService) {
+			return
+		}
+	}
+
 	executeAdminIdempotentJSON(c, "admin.redeem_codes.generate", req, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		codes, execErr := h.adminService.GenerateRedeemCodes(ctx, &service.GenerateRedeemCodesInput{
-			Count:        req.Count,
-			Type:         req.Type,
-			Value:        req.Value,
-			GroupID:      req.GroupID,
-			ValidityDays: req.ValidityDays,
-			ExpiresAt:    expiresAt,
+			Count:            req.Count,
+			Type:             req.Type,
+			Value:            req.Value,
+			GroupID:          req.GroupID,
+			ValidityDays:     req.ValidityDays,
+			ExpiresAt:        expiresAt,
+			InvitationPreset: dto.InvitationUserPresetToService(req.InvitationPreset),
+			ActorAdminID:     getAdminIDFromContext(c),
 		})
 		if execErr != nil {
 			return nil, execErr

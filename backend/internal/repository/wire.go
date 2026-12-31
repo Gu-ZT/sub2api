@@ -78,6 +78,7 @@ var ProviderSet = wire.NewSet(
 	NewPelicanBenchmarkRepository,    // 鹈鹕测智仓储
 	NewProxyRepository,
 	NewRedeemCodeRepository,
+	NewInvitationPresetRepository,
 	NewPromoCodeRepository,
 	NewAnnouncementRepository,
 	NewAnnouncementReadRepository,

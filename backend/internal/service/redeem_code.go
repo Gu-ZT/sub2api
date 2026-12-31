@@ -18,8 +18,9 @@ type RedeemCode struct {
 	CreatedAt time.Time
 	ExpiresAt *time.Time
 
-	GroupID      *int64
-	ValidityDays int
+	GroupID          *int64
+	ValidityDays     int
+	InvitationPreset *InvitationUserPreset
 
 	User  *User
 	Group *Group

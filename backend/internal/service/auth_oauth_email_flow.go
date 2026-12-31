@@ -126,7 +126,8 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		return nil, nil, err
 	}
 
-	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
+	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
+	if err != nil {
 		slog.Error("oauth email register: invitation failed", "email", email, "error", err.Error())
 		return nil, nil, err
 	}
@@ -162,6 +163,7 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		Status:       StatusActive,
 		SignupSource: signupSource,
 	}
+	s.applyInvitationPresetBeforeUserCreate(ctx, user, invitationRedeemCode)
 
 	if err := s.createUserWithRegistrationEmailGuard(ctx, user); err != nil {
 		switch {
@@ -212,7 +214,8 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 	if strings.TrimSpace(password) == "" {
 		return nil, nil, infraerrors.BadRequest("PASSWORD_REQUIRED", "password is required")
 	}
-	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
+	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -249,6 +252,7 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 		Status:       StatusActive,
 		SignupSource: signupSource,
 	}
+	s.applyInvitationPresetBeforeUserCreate(ctx, user, invitationRedeemCode)
 
 	if err := s.createUserWithRegistrationEmailGuard(ctx, user); err != nil {
 		switch {
@@ -291,6 +295,7 @@ func (s *AuthService) FinalizeOAuthEmailAccount(
 		if err := s.useOAuthRegistrationInvitation(ctx, invitationRedeemCode.ID, user.ID); err != nil {
 			return ErrInvitationCodeInvalid
 		}
+		s.applyInvitationPresetAfterUserCreate(ctx, user, s.loadInvitationPreset(ctx, invitationRedeemCode))
 	}
 
 	s.updateOAuthSignupSource(ctx, user.ID, signupSource)

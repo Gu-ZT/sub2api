@@ -194,6 +194,7 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 		Status:       StatusActive,
 		SignupSource: providerType,
 	}
+	invitationPreset := s.applyInvitationPresetBeforeUserCreate(ctx, user, invitationRedeemCode)
 	if err := s.userRepo.Create(ctx, user); err != nil {
 		if errors.Is(err, ErrEmailExists) {
 			existing, loadErr := s.userRepo.GetByEmail(ctx, email)
@@ -214,6 +215,7 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 			_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, invitationCode)
 			return nil, ErrInvitationCodeInvalid
 		}
+		s.applyInvitationPresetAfterUserCreate(ctx, user, invitationPreset)
 	}
 	return user, nil
 }

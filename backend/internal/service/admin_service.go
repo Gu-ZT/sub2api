@@ -569,12 +569,14 @@ type UpdateProxyInput struct {
 }
 
 type GenerateRedeemCodesInput struct {
-	Count        int
-	Type         string
-	Value        float64
-	GroupID      *int64 // 订阅类型专用：关联的分组ID
-	ValidityDays int    // 订阅类型专用：有效天数
-	ExpiresAt    *time.Time
+	Count            int
+	Type             string
+	Value            float64
+	GroupID          *int64 // 订阅类型专用：关联的分组ID
+	ValidityDays     int    // 订阅类型专用：有效天数
+	ExpiresAt        *time.Time
+	InvitationPreset *InvitationUserPreset // 邀请码专用：预配置新用户资料、自定义属性与分组
+	ActorAdminID     int64
 }
 
 type ProxyBatchDeleteResult struct {
@@ -733,6 +735,17 @@ type adminServiceImpl struct {
 	userPlatformQuotaRepo UserPlatformQuotaRepository
 	// 分组平台变更后用来失效渠道缓存；可为 nil（缓存会在 TTL 到期后自然重建）
 	channelCacheInvalidator ChannelCacheInvalidator
+	invitationPresetRepo    InvitationPresetRepository
+	userAttributeService    *UserAttributeService
+}
+
+// SetInvitationPresetDeps 注入邀请码用户预设所需的仓储与属性服务。
+func (s *adminServiceImpl) SetInvitationPresetDeps(presetRepo InvitationPresetRepository, userAttributeService *UserAttributeService) {
+	if s == nil {
+		return
+	}
+	s.invitationPresetRepo = presetRepo
+	s.userAttributeService = userAttributeService
 }
 
 // ChannelCacheInvalidator 失效渠道缓存。

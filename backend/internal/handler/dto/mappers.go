@@ -647,6 +647,78 @@ func RedeemCodeFromService(rc *service.RedeemCode) *RedeemCode {
 	return &out
 }
 
+// InvitationUserPresetFromService 将 service.InvitationUserPreset 转换为 DTO。
+func InvitationUserPresetFromService(p *service.InvitationUserPreset) *InvitationUserPreset {
+	if p == nil {
+		return nil
+	}
+	out := &InvitationUserPreset{
+		Username:             p.Username,
+		Role:                 p.Role,
+		Notes:                p.Notes,
+		Concurrency:          p.Concurrency,
+		RPMLimit:             p.RPMLimit,
+		RestrictPublicGroups: p.RestrictPublicGroups,
+	}
+	if len(p.CustomAttributes) > 0 {
+		attrs := make(map[int64]string, len(p.CustomAttributes))
+		for k, v := range p.CustomAttributes {
+			attrs[k] = v
+		}
+		out.CustomAttributes = attrs
+	}
+	if len(p.AllowedGroups) > 0 {
+		out.AllowedGroups = append([]int64(nil), p.AllowedGroups...)
+	}
+	if len(p.GroupRates) > 0 {
+		rates := make(map[int64]*float64, len(p.GroupRates))
+		for k, v := range p.GroupRates {
+			if v != nil {
+				r := *v
+				rates[k] = &r
+			}
+		}
+		out.GroupRates = rates
+	}
+	return out
+}
+
+// InvitationUserPresetToService 将 DTO 转换为 service.InvitationUserPreset。
+func InvitationUserPresetToService(p *InvitationUserPreset) *service.InvitationUserPreset {
+	if p == nil {
+		return nil
+	}
+	out := &service.InvitationUserPreset{
+		Username:             p.Username,
+		Role:                 p.Role,
+		Notes:                p.Notes,
+		Concurrency:          p.Concurrency,
+		RPMLimit:             p.RPMLimit,
+		RestrictPublicGroups: p.RestrictPublicGroups,
+	}
+	if len(p.CustomAttributes) > 0 {
+		attrs := make(map[int64]string, len(p.CustomAttributes))
+		for k, v := range p.CustomAttributes {
+			attrs[k] = v
+		}
+		out.CustomAttributes = attrs
+	}
+	if len(p.AllowedGroups) > 0 {
+		out.AllowedGroups = append([]int64(nil), p.AllowedGroups...)
+	}
+	if len(p.GroupRates) > 0 {
+		rates := make(map[int64]*float64, len(p.GroupRates))
+		for k, v := range p.GroupRates {
+			if v != nil {
+				r := *v
+				rates[k] = &r
+			}
+		}
+		out.GroupRates = rates
+	}
+	return out
+}
+
 // RedeemCodeFromServiceAdmin converts a service RedeemCode to DTO for admin users.
 // It includes notes - user-facing endpoints must not use this.
 func RedeemCodeFromServiceAdmin(rc *service.RedeemCode) *AdminRedeemCode {
@@ -654,8 +726,9 @@ func RedeemCodeFromServiceAdmin(rc *service.RedeemCode) *AdminRedeemCode {
 		return nil
 	}
 	return &AdminRedeemCode{
-		RedeemCode: redeemCodeFromServiceBase(rc),
-		Notes:      rc.Notes,
+		RedeemCode:       redeemCodeFromServiceBase(rc),
+		Notes:            rc.Notes,
+		InvitationPreset: InvitationUserPresetFromService(rc.InvitationPreset),
 	}
 }
 
