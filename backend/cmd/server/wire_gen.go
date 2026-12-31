@@ -526,6 +526,7 @@ func provideCleanup(
 		paymentOrderExpiry,
 		channelMonitorRunner,
 		pelicanBenchmarkRunner,
+		activityRunner,
 		channelMonitorV2Aggregator,
 		quotaFlusher,
 		upstreamBillingProbe,
