@@ -1,0 +1,447 @@
+package service
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+)
+
+func roundToCentsFloat(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+func dedupePositiveIDs(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func normalizePrizeTiers(tiers []ActivityPrizeTier) ([]ActivityPrizeTier, error) {
+	if len(tiers) == 0 {
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "at least one prize tier is required")
+	}
+	out := make([]ActivityPrizeTier, 0, len(tiers))
+	for i, tier := range tiers {
+		name := strings.TrimSpace(tier.Name)
+		if name == "" {
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", fmt.Sprintf("prize tier %d name is required", i+1))
+		}
+		if tier.Count < 1 {
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", fmt.Sprintf("prize tier %q count must be >= 1", name))
+		}
+		if math.IsNaN(tier.Amount) || math.IsInf(tier.Amount, 0) || tier.Amount <= 0 {
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", fmt.Sprintf("prize tier %q amount must be > 0", name))
+		}
+		out = append(out, ActivityPrizeTier{
+			Rank:   i + 1,
+			Name:   name,
+			Count:  tier.Count,
+			Amount: roundToCentsFloat(tier.Amount),
+		})
+	}
+	return out, nil
+}
+
+// ValidateAndNormalizeActivityInput 校验并归一化创建或更新活动的参数。
+func ValidateAndNormalizeActivityInput(in *ActivityWriteInput) (*ActivityWriteInput, error) {
+	if in == nil {
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "activity payload is required")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "activity name is required")
+	}
+	if len([]rune(name)) > 200 {
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "activity name must be at most 200 characters")
+	}
+	if in.StartsAt.IsZero() || in.EndsAt.IsZero() || !in.EndsAt.After(in.StartsAt) {
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "ends_at must be after starts_at")
+	}
+
+	status := strings.TrimSpace(in.Status)
+	if status == "" {
+		status = ActivityStatusActive
+	}
+	if status != ActivityStatusActive && status != ActivityStatusDisabled {
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "status must be active or disabled")
+	}
+
+	out := &ActivityWriteInput{
+		Name:        name,
+		Description: strings.TrimSpace(in.Description),
+		Type:        strings.TrimSpace(in.Type),
+		Status:      status,
+		StartsAt:    in.StartsAt.UTC(),
+		EndsAt:      in.EndsAt.UTC(),
+		ActorID:     in.ActorID,
+	}
+
+	switch out.Type {
+	case ActivityTypeLottery:
+		groupIDs := dedupePositiveIDs(in.GroupIDs)
+		if len(groupIDs) == 0 {
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "at least one group must be selected")
+		}
+		out.GroupIDs = groupIDs
+		mode := strings.TrimSpace(in.Config.LotteryMode)
+		switch mode {
+		case LotteryModeRandomPool:
+			if in.Config.WinnerCount < 1 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "winner_count must be >= 1")
+			}
+			totalCents := math.Round(in.Config.TotalAmount * 100)
+			if math.IsNaN(in.Config.TotalAmount) || math.IsInf(in.Config.TotalAmount, 0) || totalCents < float64(in.Config.WinnerCount) {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "total_amount must allow at least 0.01 per winner")
+			}
+			out.Config = ActivityConfig{
+				LotteryMode: mode,
+				WinnerCount: in.Config.WinnerCount,
+				TotalAmount: roundToCentsFloat(in.Config.TotalAmount),
+			}
+		case LotteryModeFixedAmount:
+			if in.Config.WinnerCount < 1 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "winner_count must be >= 1")
+			}
+			if math.IsNaN(in.Config.FixedAmount) || math.IsInf(in.Config.FixedAmount, 0) || in.Config.FixedAmount <= 0 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "fixed_amount must be > 0")
+			}
+			out.Config = ActivityConfig{
+				LotteryMode: mode,
+				WinnerCount: in.Config.WinnerCount,
+				FixedAmount: roundToCentsFloat(in.Config.FixedAmount),
+			}
+		case LotteryModeTiered:
+			tiers, err := normalizePrizeTiers(in.Config.PrizeTiers)
+			if err != nil {
+				return nil, err
+			}
+			out.Config = ActivityConfig{
+				LotteryMode: mode,
+				PrizeTiers:  tiers,
+			}
+		default:
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "invalid lottery_mode")
+		}
+
+	case ActivityTypeUsageRanking:
+		groupIDs := dedupePositiveIDs(in.GroupIDs)
+		if len(groupIDs) == 0 {
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "at least one group must be selected")
+		}
+		tiers, err := normalizePrizeTiers(in.Config.PrizeTiers)
+		if err != nil {
+			return nil, err
+		}
+		out.GroupIDs = groupIDs
+		out.Config = ActivityConfig{
+			PrizeTiers: tiers,
+		}
+
+	case ActivityTypeFlashDiscount:
+		if len(in.Config.GroupDiscounts) == 0 {
+			return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "at least one group discount is required")
+		}
+		seen := make(map[int64]struct{}, len(in.Config.GroupDiscounts))
+		discounts := make([]ActivityGroupDiscount, 0, len(in.Config.GroupDiscounts))
+		groupIDs := make([]int64, 0, len(in.Config.GroupDiscounts))
+		for _, gd := range in.Config.GroupDiscounts {
+			if gd.GroupID <= 0 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "group_id must be > 0")
+			}
+			if _, ok := seen[gd.GroupID]; ok {
+				continue
+			}
+			if math.IsNaN(gd.Multiplier) || math.IsInf(gd.Multiplier, 0) || gd.Multiplier <= 0 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", fmt.Sprintf("discount multiplier must be > 0 (group_id=%d)", gd.GroupID))
+			}
+			seen[gd.GroupID] = struct{}{}
+			groupIDs = append(groupIDs, gd.GroupID)
+			discounts = append(discounts, ActivityGroupDiscount{
+				GroupID:    gd.GroupID,
+				Multiplier: gd.Multiplier,
+			})
+		}
+		out.GroupIDs = groupIDs
+		out.Config = ActivityConfig{
+			GroupDiscounts: discounts,
+		}
+
+	default:
+		return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "invalid activity type")
+	}
+
+	return out, nil
+}
+
+// cryptoRandFloat64 使用 crypto/rand 生成 [0, 1) 的均匀分布随机数。
+func cryptoRandFloat64() float64 {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0.5
+	}
+	v := binary.LittleEndian.Uint64(b[:]) >> 11
+	return float64(v) / (1 << 53)
+}
+
+func cryptoRandIntn(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0
+	}
+	return int(binary.LittleEndian.Uint64(b[:]) % uint64(n))
+}
+
+// cryptoShuffleUsers 使用 Fisher-Yates 算法对活跃用户进行真随机洗牌，返回副本。
+func cryptoShuffleUsers(users []ActivityActiveUser) []ActivityActiveUser {
+	copied := make([]ActivityActiveUser, len(users))
+	copy(copied, users)
+	for i := len(copied) - 1; i > 0; i-- {
+		j := cryptoRandIntn(i + 1)
+		copied[i], copied[j] = copied[j], copied[i]
+	}
+	return copied
+}
+
+// SplitRandomPool 按顺序从剩余金额的 25%~60% 区间随机分配，最后一人拿走剩余全部。
+// 内部以整数分（cent）运算以保证总金额严格守恒且每位获奖者至少获得 0.01。
+func SplitRandomPool(totalAmount float64, count int, nextFloat func() float64) []float64 {
+	if count <= 0 || totalAmount <= 0 || math.IsNaN(totalAmount) || math.IsInf(totalAmount, 0) {
+		return nil
+	}
+	totalCents := int64(math.Round(totalAmount * 100))
+	if totalCents <= 0 {
+		return nil
+	}
+	if count == 1 {
+		return []float64{float64(totalCents) / 100}
+	}
+	if nextFloat == nil {
+		nextFloat = cryptoRandFloat64
+	}
+
+	result := make([]float64, count)
+	remaining := totalCents
+	for i := 0; i < count-1; i++ {
+		leftOthers := int64(count - 1 - i)
+		minAmt := int64(math.Round(float64(remaining) * 0.25))
+		maxAmt := int64(math.Round(float64(remaining) * 0.60))
+		if minAmt < 1 {
+			minAmt = 1
+		}
+		// 若剩余金额需要为后续每个人保留至少 1 分，则收敛上限。
+		maxAllowed := remaining - leftOthers
+		if maxAllowed < 1 {
+			maxAllowed = 1
+		}
+		if maxAmt > maxAllowed {
+			maxAmt = maxAllowed
+		}
+		if minAmt > maxAmt {
+			minAmt = maxAmt
+		}
+
+		r := nextFloat()
+		if r < 0 {
+			r = 0
+		}
+		if r > 1 {
+			r = 1
+		}
+		pick := minAmt + int64(math.Round(float64(maxAmt-minAmt)*r))
+		if pick < 1 {
+			pick = 1
+		}
+		if pick > maxAllowed {
+			pick = maxAllowed
+		}
+		result[i] = float64(pick) / 100
+		remaining -= pick
+	}
+	result[count-1] = float64(remaining) / 100
+	return result
+}
+
+// ComputeLotteryRewards 根据抽奖模式从活跃用户中不放回抽取获奖者并生成奖励列表。
+func ComputeLotteryRewards(
+	cfg ActivityConfig,
+	activeUsers []ActivityActiveUser,
+	randFloat func() float64,
+	shuffle func([]ActivityActiveUser) []ActivityActiveUser,
+) []ActivityReward {
+	if len(activeUsers) == 0 {
+		return nil
+	}
+	if shuffle == nil {
+		shuffle = cryptoShuffleUsers
+	}
+	pool := shuffle(activeUsers)
+
+	switch cfg.LotteryMode {
+	case LotteryModeRandomPool:
+		n := cfg.WinnerCount
+		if n <= 0 {
+			return nil
+		}
+		if n > len(pool) {
+			n = len(pool)
+		}
+		amounts := SplitRandomPool(cfg.TotalAmount, n, randFloat)
+		rewards := make([]ActivityReward, 0, len(amounts))
+		for i, amount := range amounts {
+			u := pool[i]
+			rewards = append(rewards, ActivityReward{
+				UserID:    u.UserID,
+				Username:  u.Username,
+				AvatarURL: u.AvatarURL,
+				Rank:      i + 1,
+				Amount:    amount,
+				UsageCost: u.UsageCost,
+				Status:    ActivityRewardStatusPending,
+			})
+		}
+		return rewards
+
+	case LotteryModeFixedAmount:
+		n := cfg.WinnerCount
+		if n <= 0 || cfg.FixedAmount <= 0 {
+			return nil
+		}
+		if n > len(pool) {
+			n = len(pool)
+		}
+		rewards := make([]ActivityReward, 0, n)
+		for i := 0; i < n; i++ {
+			u := pool[i]
+			rewards = append(rewards, ActivityReward{
+				UserID:    u.UserID,
+				Username:  u.Username,
+				AvatarURL: u.AvatarURL,
+				Rank:      i + 1,
+				Amount:    roundToCentsFloat(cfg.FixedAmount),
+				UsageCost: u.UsageCost,
+				Status:    ActivityRewardStatusPending,
+			})
+		}
+		return rewards
+
+	case LotteryModeTiered:
+		tiers := make([]ActivityPrizeTier, len(cfg.PrizeTiers))
+		copy(tiers, cfg.PrizeTiers)
+		sort.Slice(tiers, func(i, j int) bool {
+			return tiers[i].Rank < tiers[j].Rank
+		})
+		rewards := make([]ActivityReward, 0)
+		idx := 0
+		for _, tier := range tiers {
+			for k := 0; k < tier.Count && idx < len(pool); k++ {
+				u := pool[idx]
+				rewards = append(rewards, ActivityReward{
+					UserID:    u.UserID,
+					Username:  u.Username,
+					AvatarURL: u.AvatarURL,
+					Rank:      tier.Rank,
+					TierName:  tier.Name,
+					Amount:    roundToCentsFloat(tier.Amount),
+					UsageCost: u.UsageCost,
+					Status:    ActivityRewardStatusPending,
+				})
+				idx++
+			}
+			if idx >= len(pool) {
+				break
+			}
+		}
+		return rewards
+
+	default:
+		return nil
+	}
+}
+
+// ComputeUsageRankingRewards 按实付消费金额降序（同金额按 UserID 升序）分配等级奖励。
+func ComputeUsageRankingRewards(cfg ActivityConfig, users []ActivityActiveUser) []ActivityReward {
+	if len(users) == 0 || len(cfg.PrizeTiers) == 0 {
+		return nil
+	}
+	ranked := make([]ActivityActiveUser, len(users))
+	copy(ranked, users)
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].UsageCost != ranked[j].UsageCost {
+			return ranked[i].UsageCost > ranked[j].UsageCost
+		}
+		return ranked[i].UserID < ranked[j].UserID
+	})
+
+	tiers := make([]ActivityPrizeTier, len(cfg.PrizeTiers))
+	copy(tiers, cfg.PrizeTiers)
+	sort.Slice(tiers, func(i, j int) bool {
+		return tiers[i].Rank < tiers[j].Rank
+	})
+
+	rewards := make([]ActivityReward, 0)
+	idx := 0
+	for _, tier := range tiers {
+		for k := 0; k < tier.Count && idx < len(ranked); k++ {
+			u := ranked[idx]
+			rewards = append(rewards, ActivityReward{
+				UserID:    u.UserID,
+				Username:  u.Username,
+				AvatarURL: u.AvatarURL,
+				Rank:      tier.Rank,
+				TierName:  tier.Name,
+				Amount:    roundToCentsFloat(tier.Amount),
+				UsageCost: u.UsageCost,
+				Status:    ActivityRewardStatusPending,
+			})
+			idx++
+		}
+		if idx >= len(ranked) {
+			break
+		}
+	}
+	return rewards
+}
+
+// ResolveBestDiscountMultiplier 返回指定分组在目标时刻最优惠（最低）的生效折扣倍率；无命中时返回 1。
+func ResolveBestDiscountMultiplier(rules []ActiveGroupDiscountRule, groupID int64, at time.Time) float64 {
+	if groupID <= 0 || len(rules) == 0 {
+		return 1.0
+	}
+	best := 0.0
+	found := false
+	for _, r := range rules {
+		if r.GroupID != groupID || r.Multiplier <= 0 {
+			continue
+		}
+		if at.Before(r.StartsAt) || !at.Before(r.EndsAt) {
+			continue
+		}
+		if !found || r.Multiplier < best {
+			best = r.Multiplier
+			found = true
+		}
+	}
+	if !found {
+		return 1.0
+	}
+	return best
+}

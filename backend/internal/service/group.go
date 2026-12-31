@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -392,17 +393,50 @@ func NormalizePeakRateConfig(subscriptionType string, enabled bool, start, end s
 	return enabled, start, end, multiplier
 }
 
+type activeGroupDiscountResolverFunc func(groupID int64, now time.Time) float64
+
+var activeGroupDiscountResolver atomic.Value
+
+// SetActiveGroupDiscountResolver 注册限时折扣倍率解析器，供计费倍率计算叠加生效。
+func SetActiveGroupDiscountResolver(fn func(groupID int64, now time.Time) float64) {
+	if fn == nil {
+		return
+	}
+	activeGroupDiscountResolver.Store(activeGroupDiscountResolverFunc(fn))
+}
+
+func resolveActiveGroupDiscountMultiplier(groupID int64, now time.Time) float64 {
+	if groupID <= 0 {
+		return 1.0
+	}
+	raw := activeGroupDiscountResolver.Load()
+	fn, ok := raw.(activeGroupDiscountResolverFunc)
+	if !ok || fn == nil {
+		return 1.0
+	}
+	m := fn(groupID, now)
+	if math.IsNaN(m) || math.IsInf(m, 0) || m <= 0 {
+		return 1.0
+	}
+	return m
+}
+
 // computePeakAwareMultipliers 把"基础 token 倍率 base"（已含系统/分组/用户级倍率，但不含高峰）
-// 拆分为最终 token 倍率与图片倍率。按张计费和开启独立倍率的生图 token 不叠加高峰因子。
+// 拆分为最终 token 倍率与图片倍率。限时折扣在基础倍率上乘数叠加，按张计费和开启独立倍率的生图 token 不叠加高峰因子。
 // gateway_service.recordUsageCore 与 openai_gateway_service.RecordUsage 共用此函数，
 // 未开启独立倍率的图片 token 沿用含高峰因子的 token 倍率。
 func computePeakAwareMultipliers(apiKey *APIKey, base float64, now time.Time) (text, image float64) {
-	image = resolveImageRateMultiplier(apiKey, base)
+	discount := 1.0
+	if apiKey != nil && apiKey.Group != nil {
+		discount = resolveActiveGroupDiscountMultiplier(apiKey.Group.ID, now)
+	}
+	effectiveBase := base * discount
+	image = resolveImageRateMultiplier(apiKey, effectiveBase)
 	peak := 1.0
 	if apiKey != nil && apiKey.Group != nil {
 		peak = apiKey.Group.PeakMultiplierAt(now)
 	}
-	text = base * peak
+	text = effectiveBase * peak
 	return
 }
 

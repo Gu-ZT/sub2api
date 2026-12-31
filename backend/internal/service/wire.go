@@ -1083,6 +1083,8 @@ var ProviderSet = wire.NewSet(
 	ProvideChannelMonitorRunner,
 	NewPelicanBenchmarkService,
 	ProvidePelicanBenchmarkRunner,
+	NewActivityService,
+	ProvideActivityRunner,
 	NewChannelMonitorQuotaFetcher,
 	ProvideChannelMonitorV2Service,
 	ProvideChannelMonitorV2Aggregator,
@@ -1196,6 +1198,13 @@ func ProvidePelicanBenchmarkRunner(svc *PelicanBenchmarkService) *PelicanBenchma
 	if svc != nil {
 		svc.SetScheduler(r)
 	}
+	r.Start()
+	return r
+}
+
+// ProvideActivityRunner 创建并启动活动自动结算轮询器。
+func ProvideActivityRunner(svc *ActivityService) *ActivityRunner {
+	r := NewActivityRunner(svc)
 	r.Start()
 	return r
 }
