@@ -137,8 +137,9 @@ const UsageFiltersStub = defineComponent({
   template: '<div><span data-test="user-filter-label">{{ userKeyword }}</span><slot name="after-reset" /></div>',
 })
 const UsageTableStub = {
-  props: ['columns'],
-  emits: ['userClick'],
+  name: 'UsageTable',
+  props: ['columns', 'total'],
+  emits: ['userClick', 'load-more'],
   template: '<div data-test="usage-table"><button class="user-click" @click="$emit(\'userClick\', 2)">user</button></div>',
 }
 const UserTokenRankingStub = {
@@ -169,7 +170,7 @@ const GroupDistributionChartStub = {
 const mountRouteFilteredUsageView = () => mount(UsageView, {
   global: { stubs: {
     AppLayout: AppLayoutStub, UsageStatsCards: true, UsageFilters: UsageFiltersStub,
-    UsageTable: true, UsageExportProgress: true, UsageCleanupDialog: true,
+    UsageTable: UsageTableStub, UsageExportProgress: true, UsageCleanupDialog: true,
     UserBalanceHistoryModal: true, Pagination: true, Select: true,
     DateRangePicker: true, Icon: true, TokenUsageTrend: true,
     ModelDistributionChart: true, GroupDistributionChart: true,
@@ -203,18 +204,20 @@ describe('admin UsageView route filters', () => {
   })
 
   it('marks the fast list total as a lower bound and clears it on the last page', async () => {
-    list.mockResolvedValueOnce({ items: [], total: 21, pages: 2, total_is_lower_bound: true })
-      .mockResolvedValueOnce({ items: [], total: 37, pages: 2 })
+    list.mockResolvedValueOnce({ items: [{ id: 1 }], total: 21, pages: 2, total_is_lower_bound: true })
+      .mockResolvedValueOnce({ items: [{ id: 2 }], total: 37, pages: 2 })
     const wrapper = mountRouteFilteredUsageView()
     await flushPromises()
-    const pagination = wrapper.getComponent({ name: 'Pagination' })
-    expect(pagination.props('totalIsLowerBound')).toBe(true)
+    const usageTable = wrapper.getComponent({ name: 'UsageTable' })
+    expect((wrapper.vm as any).pagination.totalIsLowerBound).toBe(true)
+    expect(usageTable.props('total')).toBe(21)
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ exact_total: false }), expect.anything())
 
-    pagination.vm.$emit('update:page', 2)
+    usageTable.vm.$emit('load-more')
     await flushPromises()
-    expect(pagination.props('total')).toBe(37)
-    expect(pagination.props('totalIsLowerBound')).toBe(false)
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, exact_total: false }), expect.anything())
+    expect(usageTable.props('total')).toBe(37)
+    expect((wrapper.vm as any).pagination.totalIsLowerBound).toBe(false)
   })
 
   it('shows the routed user while applying user_id to usage requests', async () => {
@@ -703,7 +706,7 @@ describe('admin UsageView errors tab filter forwarding', () => {
     vi.useRealTimers()
   })
 
-  it('forwards model/account_id/group_id to listErrorLogs on the errors tab', async () => {
+  const mountErrorsView = async () => {
     const wrapper = mount(UsageView, {
       global: { stubs: {
         AppLayout: AppLayoutStub, UsageStatsCards: true, UsageFilters: UsageFiltersStub,
@@ -716,7 +719,22 @@ describe('admin UsageView errors tab filter forwarding', () => {
     })
     vi.advanceTimersByTime(120)
     await flushPromises()
+    return wrapper
+  }
 
+  const deferErrorList = () => {
+    type Page = { items: { id: number }[]; total: number }
+    let resolve!: (page: Page) => void
+    let reject!: (error: Error) => void
+    listErrorLogs.mockReturnValueOnce(new Promise<Page>((res, rej) => {
+      resolve = res
+      reject = rej
+    }))
+    return { resolve, reject }
+  }
+
+  it('forwards model/account_id/group_id to listErrorLogs on the errors tab', async () => {
+    const wrapper = await mountErrorsView()
     // 模拟用户在过滤器里选择了模型/账户/分组
     const vm = wrapper.vm as any
     vm.filters.model = 'gpt-5.3-codex'
@@ -735,6 +753,106 @@ describe('admin UsageView errors tab filter forwarding', () => {
       account_id: 7,
       group_id: 3,
     }))
+    wrapper.unmount()
+  })
+
+  it('keeps the latest error rows and total when requests finish in reverse order', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    listErrorLogs.mockResolvedValueOnce({ items: [{ id: 22 }], total: 22 })
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    const vm = wrapper.vm as any
+    vm.filters.user_id = 2
+    vm.applyFilters()
+    await flushPromises()
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: 2 }))
+
+    first.resolve({ items: [{ id: 11 }], total: 11 })
+    await flushPromises()
+    expect(vm.errRows).toEqual([{ id: 22 }])
+    expect(vm.errTotal).toBe(22)
+    wrapper.unmount()
+  })
+
+  it('ignores a stale failure while the next error page is loading', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    const second = deferErrorList()
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    const vm = wrapper.vm as any
+    vm.onErrSort('status_code', 'asc')
+    first.reject(new Error('stale'))
+    await flushPromises()
+    expect(vm.appStore.showError).not.toHaveBeenCalled()
+    expect(vm.errLoading).toBe(true)
+
+    second.resolve({ items: [{ id: 21 }], total: 21 })
+    await flushPromises()
+    expect(vm.errLoading).toBe(false)
+    expect(vm.errRows).toEqual([{ id: 21 }])
+    wrapper.unmount()
+  })
+
+  it('discards pending results when filters change on another tab', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    await tabs[1].trigger('click')
+    await tabs[0].trigger('click')
+    const vm = wrapper.vm as any
+    vm.filters.user_id = 2
+    vm.applyFilters()
+    first.resolve({ items: [{ id: 11 }], total: 11 })
+    await flushPromises()
+    expect(listErrorLogs).toHaveBeenCalledTimes(1)
+    expect(vm.errRows).toEqual([])
+    expect(vm.errTotal).toBe(0)
+
+    await tabs[1].trigger('click')
+    await flushPromises()
+    expect(listErrorLogs).toHaveBeenCalledTimes(2)
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: 2 }))
+    wrapper.unmount()
+  })
+
+  it('resets infinite-scroll error state and discards pending load-more when filters change on another tab', async () => {
+    const wrapper = await mountErrorsView()
+    listErrorLogs.mockResolvedValueOnce({ items: [{ id: 1 }], total: 40, pages: 2 })
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    await tabs[1].trigger('click')
+    await flushPromises()
+
+    const pendingMore = deferErrorList()
+    const vm = wrapper.vm as any
+    vm.errNoMoreFromEmptyBatch = false
+    vm.handleLoadMoreErrors()
+    expect(vm.errLoadingMore).toBe(true)
+
+    await tabs[0].trigger('click')
+    vm.filters.user_id = 3
+    vm.applyFilters()
+    expect(vm.errLoadingMore).toBe(false)
+    expect(vm.errPages).toBe(0)
+    expect(vm.errNoMoreFromEmptyBatch).toBe(false)
+    expect(vm.errRows).toEqual([])
+    expect(vm.errTotal).toBe(0)
+
+    pendingMore.resolve({ items: [{ id: 2 }], total: 40, pages: 2 })
+    await flushPromises()
+    expect(vm.errRows).toEqual([])
+    expect(vm.errTotal).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('does not notify after the view is unmounted', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    const { showError } = (wrapper.vm as any).appStore
+    wrapper.unmount()
+    first.reject(new Error('unmounted'))
+    await flushPromises()
+    expect(showError).not.toHaveBeenCalled()
   })
 })
 
@@ -832,6 +950,54 @@ describe('admin UsageView Excel export', () => {
 		vi.useRealTimers()
 	})
 
+	it('resets progress before the next page arrives and cancels without an error or download', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		const vm = wrapper.vm as any
+		try {
+			await vm.exportToExcel()
+			expect(vm.exportProgress.progress).toBe(100)
+			expect(saveAs).toHaveBeenCalledTimes(1)
+
+			exportList.mockImplementationOnce((_params, { signal }: { signal: AbortSignal }) =>
+				new Promise((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(new Error('canceled')), { once: true })
+				})
+			)
+			const pending = vm.exportToExcel()
+			await flushPromises()
+			expect(exportList).toHaveBeenCalledTimes(2)
+			expect(vm.exportProgress).toMatchObject({ show: true, progress: 0, current: 0, total: 0, estimatedTime: '' })
+			vm.cancelExport()
+			await pending
+
+			expect(vm.appStore.showError).not.toHaveBeenCalled()
+			expect(saveAs).toHaveBeenCalledTimes(1)
+			expect(vm.exportProgress.show).toBe(false)
+			expect(vm.exporting).toBe(false)
+			await vm.exportToExcel()
+			expect(saveAs).toHaveBeenCalledTimes(2)
+		} finally {
+			wrapper.unmount()
+		}
+	})
+
+	it('still reports genuine export failures', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		const vm = wrapper.vm as any
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			exportList.mockRejectedValueOnce(new Error('network failure'))
+			await vm.exportToExcel()
+			expect(vm.appStore.showError).toHaveBeenCalledWith('Export Failed')
+			expect(saveAs).not.toHaveBeenCalled()
+			expect(vm.exportProgress.show).toBe(false)
+			expect(vm.exporting).toBe(false)
+		} finally {
+			log.mockRestore()
+			wrapper.unmount()
+		}
+	})
+
 	it('exports requested, sent, response, and mismatch as separate admin columns', async () => {
 		const wrapper = mountRouteFilteredUsageView()
 		vi.advanceTimersByTime(120)
@@ -880,6 +1046,50 @@ describe('admin UsageView Excel export', () => {
 		expect(rows.map(row => costColumns.map(column => row[column]))).toEqual([
 			[0.001, 0, 0.020, 0.120, 0, 0],
 			[0, 0.003, 0, 0, 0.002, 0.004],
+		])
+	})
+
+	it('writes compressed xlsx output with buffer mode to avoid binary-string array conversion', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		await (wrapper.vm as any).exportToExcel()
+		await flushPromises()
+
+		expect(xlsxWrite).toHaveBeenCalledWith(expect.anything(), {
+			bookType: 'xlsx',
+			type: 'buffer',
+			compression: true,
+		})
+		expect(saveAs).toHaveBeenCalledTimes(1)
+		const [blob, filename] = saveAs.mock.calls[0]
+		expect(blob).toBeInstanceOf(Blob)
+		expect((blob as Blob).type).toBe(
+			'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		)
+		expect(filename).toMatch(/^usage_.*_to_.*\.xlsx$/)
+	})
+
+	it('produces a readable ZIP-compressed xlsx payload with SheetJS buffer output', async () => {
+		const actualXLSX = await vi.importActual<typeof import('xlsx')>('xlsx')
+		const ws = actualXLSX.utils.aoa_to_sheet([
+			['Time', 'Model'],
+			['2026-12-24T00:00:00Z', 'gpt-5.6-sol'],
+		])
+		const wb = actualXLSX.utils.book_new()
+		actualXLSX.utils.book_append_sheet(wb, ws, 'Usage')
+
+		const output = actualXLSX.write(wb, {
+			bookType: 'xlsx',
+			type: 'buffer',
+			compression: true,
+		})
+
+		expect(ArrayBuffer.isView(output)).toBe(true)
+		expect(Array.from(output.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04])
+		expect(Array.from(output.slice(8, 10))).toEqual([0x08, 0x00])
+		const parsed = actualXLSX.read(output, { type: 'array' })
+		expect(actualXLSX.utils.sheet_to_json(parsed.Sheets.Usage, { header: 1 })).toEqual([
+			['Time', 'Model'],
+			['2026-12-24T00:00:00Z', 'gpt-5.6-sol'],
 		])
 	})
 })

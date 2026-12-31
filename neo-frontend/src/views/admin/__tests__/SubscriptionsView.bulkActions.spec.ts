@@ -31,7 +31,7 @@ function mountView() {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: { template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>' },
-        DataTable: { name: 'DataTable', props: ['data', 'selectedKeys'], emits: ['update:selectedKeys', 'sort'], template: '<div />' },
+        DataTable: { name: 'DataTable', props: ['data', 'selectedKeys'], emits: ['update:selectedKeys', 'sort', 'load-more'], template: '<div />' },
         BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
         Pagination: true, Select: true, ConfirmDialog: true, Icon: true,
         GroupBadge: true, GroupOptionItem: true, EmptyState: true, Teleport: true, RouterLink: true
@@ -90,12 +90,13 @@ describe('subscription bulk operations', () => {
     expect(wrapper.get('[data-test="bulk-restore"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('clears selection on pagination, sorting, and filters and rejects IDs outside the visible page', async () => {
+  it('clears selection on sorting and filters, preserves selection on load-more, and rejects IDs outside loaded rows', async () => {
     await select([1, 999])
     expect(wrapper.getComponent({ name: 'DataTable' }).props('selectedKeys')).toEqual([1])
-    wrapper.getComponent({ name: 'Pagination' }).vm.$emit('update:page', 2)
+    wrapper.getComponent({ name: 'DataTable' }).vm.$emit('load-more')
     await flushPromises()
-    expect(wrapper.getComponent({ name: 'DataTable' }).props('selectedKeys')).toEqual([])
+    expect(list).toHaveBeenCalledWith(2, expect.any(Number), expect.anything(), expect.anything())
+    expect(wrapper.getComponent({ name: 'DataTable' }).props('selectedKeys')).toEqual([1])
     await select([2])
     wrapper.getComponent({ name: 'DataTable' }).vm.$emit('sort', 'status', 'asc')
     await flushPromises()
