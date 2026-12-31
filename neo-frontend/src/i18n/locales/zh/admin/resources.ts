@@ -333,6 +333,23 @@ export default {
       localTimeZoneHint: '自定义时间按浏览器本地时区（{timezone}）解释。',
       groupRequired: '请选择订阅分组',
       days: '天',
+      invitationPreset: {
+        tabs: {
+          basic: '基础设置',
+          user: '用户预设',
+          groups: '分组配置'
+        },
+        userHint: '以下字段均为可选，留空则沿用系统默认注册设置。',
+        usernamePlaceholder: '留空则不预设用户名',
+        notesPlaceholder: '留空则不预设备注',
+        concurrencyPlaceholder: '留空跟随系统默认，0 = 不限制',
+        concurrencyHint: '留空沿用注册默认并发数；填 0 表示不限制。',
+        rpmPlaceholder: '留空跟随系统默认，0 = 不限制',
+        rpmHint: '留空沿用注册默认 RPM；填 0 表示不限制；仅在所用分组未设置 rpm_limit 时作为兜底生效。',
+        groupHint: '预配置新用户注册后的专属分组、公开分组限制与专属倍率。',
+        badge: '已预设',
+        invalidLimit: '并发数与 RPM 必须为留空或大于等于 0 的整数'
+      },
       status: {
         unused: '未使用',
         used: '已使用',

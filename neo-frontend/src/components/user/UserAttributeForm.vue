@@ -3,7 +3,7 @@
     <div v-for="attr in attributes" :key="attr.id">
       <label class="input-label">
         {{ attr.name }}
-        <span v-if="attr.required" class="text-red-500">*</span>
+        <span v-if="!allowEmpty && attr.required" class="text-red-500">*</span>
       </label>
 
       <!-- Text Input -->
@@ -11,7 +11,7 @@
         v-if="attr.type === 'text' || attr.type === 'email' || attr.type === 'url'"
         v-model="localValues[attr.id]"
         :type="attr.type === 'text' ? 'text' : attr.type"
-        :required="attr.required"
+        :required="!allowEmpty && attr.required"
         :placeholder="attr.placeholder"
         class="input"
         @input="emitChange"
@@ -22,7 +22,7 @@
         v-else-if="attr.type === 'number'"
         :value="localValues[attr.id]"
         type="number"
-        :required="attr.required"
+        :required="!allowEmpty && attr.required"
         :placeholder="attr.placeholder"
         :min="attr.validation?.min"
         :max="attr.validation?.max"
@@ -35,7 +35,7 @@
         v-else-if="attr.type === 'date'"
         v-model="localValues[attr.id]"
         type="date"
-        :required="attr.required"
+        :required="!allowEmpty && attr.required"
         class="input"
         @input="emitChange"
       />
@@ -44,7 +44,7 @@
       <textarea
         v-else-if="attr.type === 'textarea'"
         v-model="localValues[attr.id]"
-        :required="attr.required"
+        :required="!allowEmpty && attr.required"
         :placeholder="attr.placeholder"
         rows="3"
         class="input"
@@ -56,6 +56,7 @@
         v-else-if="attr.type === 'select'"
         v-model="localValues[attr.id]"
         :options="attr.options || []"
+        :clearable="allowEmpty"
         @change="emitChange"
       />
 
@@ -100,13 +101,16 @@ import Select from '@/components/common/Select.vue'
 interface Props {
   userId?: number
   modelValue: UserAttributeValuesMap
+  allowEmpty?: boolean
 }
 
 interface Emits {
   (e: 'update:modelValue', value: UserAttributeValuesMap): void
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  allowEmpty: false
+})
 const emit = defineEmits<Emits>()
 
 const loading = ref(false)
@@ -182,9 +186,7 @@ const toggleMultiSelectOption = (attrId: number, optionValue: string) => {
 }
 
 watch(() => props.modelValue, (newVal) => {
-  if (newVal && Object.keys(newVal).length > 0) {
-    localValues.value = { ...newVal }
-  }
+  localValues.value = newVal ? { ...newVal } : {}
 }, { immediate: true })
 
 watch(() => props.userId, (newUserId, _, onCleanup) => {

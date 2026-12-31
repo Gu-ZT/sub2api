@@ -48,7 +48,7 @@
               <Icon name="edit" size="md" class="mr-2" />
               {{ t('admin.redeem.batchUpdate') }}
             </button>
-            <button @click="showGenerateDialog = true" class="btn btn-primary">
+            <button @click="openGenerateDialog" class="btn btn-primary">
               {{ t('admin.redeem.generateCodes') }}
             </button>
           </div>
@@ -140,6 +140,15 @@
                 <span v-if="row.group" class="ml-1 text-xs text-gray-500 dark:text-gray-400"
                   >({{ row.group.name }})</span
                 >
+              </template>
+              <template v-else-if="row.type === 'invitation'">
+                <span>{{ value }}</span>
+                <span
+                  v-if="row.invitation_preset"
+                  class="ml-1.5 inline-flex items-center rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/40 dark:text-purple-300"
+                >
+                  {{ t('admin.redeem.invitationPreset.badge') }}
+                </span>
               </template>
               <template v-else>{{ value }}</template>
             </span>
@@ -268,141 +277,394 @@
     />
 
     <!-- Generate Codes Dialog -->
-    <Teleport to="body">
-      <div v-if="showGenerateDialog" class="fixed inset-0 z-50 flex items-center justify-center">
-        <div class="fixed inset-0 bg-black/50" @click="showGenerateDialog = false"></div>
-        <div
-          class="relative z-10 w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-dark-800"
-        >
-          <h2 class="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
-            {{ t('admin.redeem.generateCodesTitle') }}
-          </h2>
-          <form @submit.prevent="handleGenerateCodes" class="space-y-4">
-            <div>
-              <label class="input-label">{{ t('admin.redeem.codeType') }}</label>
-              <Select v-model="generateForm.type" :options="typeOptions" />
-            </div>
-            <!-- 余额/并发类型：显示数值输入 -->
-            <div v-if="generateForm.type !== 'subscription' && generateForm.type !== 'invitation'">
-              <label class="input-label">
-                {{
-                  generateForm.type === 'balance'
-                    ? t('admin.redeem.amount')
-                    : t('admin.redeem.columns.value')
-                }}
-              </label>
-              <input
-                v-model.number="generateForm.value"
-                type="number"
-                :step="generateForm.type === 'balance' ? '0.01' : '1'"
-                :min="generateForm.type === 'balance' ? '0.01' : '1'"
-                required
-                class="input"
-              />
-            </div>
-            <!-- 邀请码类型：显示提示信息 -->
-            <div v-if="generateForm.type === 'invitation'" class="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
-              <p class="text-sm text-blue-700 dark:text-blue-300">
-                {{ t('admin.redeem.invitationHint') }}
-              </p>
-            </div>
-            <!-- 订阅类型：显示分组选择和有效天数 -->
-            <template v-if="generateForm.type === 'subscription'">
-              <div>
-                <label class="input-label">{{ t('admin.redeem.selectGroup') }}</label>
-                <Select
-                  v-model="generateForm.group_id"
-                  :options="subscriptionGroupOptions"
-                  :placeholder="t('admin.redeem.selectGroupPlaceholder')"
-                >
-                  <template #selected="{ option }">
-                    <GroupBadge
-                      v-if="option"
-                      :name="(option as unknown as GroupOption).label"
-                      :platform="(option as unknown as GroupOption).platform"
-                      :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                      :rate-multiplier="(option as unknown as GroupOption).rate"
-                    />
-                    <span v-else class="text-gray-400">{{
-                      t('admin.redeem.selectGroupPlaceholder')
-                    }}</span>
-                  </template>
-                  <template #option="{ option, selected }">
-                    <GroupOptionItem
-                      :name="(option as unknown as GroupOption).label"
-                      :platform="(option as unknown as GroupOption).platform"
-                      :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                      :rate-multiplier="(option as unknown as GroupOption).rate"
-                      :description="(option as unknown as GroupOption).description"
-                      :selected="selected"
-                    />
-                  </template>
-                </Select>
-              </div>
-              <div>
-                <label class="input-label">{{ t('admin.redeem.validityDays') }}</label>
-                <input
-                  v-model.number="generateForm.validity_days"
-                  type="number"
-                  min="1"
-                  max="36500"
-                  required
-                  class="input"
-                />
-              </div>
-            </template>
-            <div>
-              <label class="input-label">{{ t('admin.redeem.codeExpiry') }}</label>
-              <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                <button
-                  v-for="option in redeemCodeExpiryOptions"
-                  :key="option.value"
-                  type="button"
-                  @click="generateForm.expiry_option = option.value"
-                  :class="[
-                    'rounded-lg border px-3 py-2 text-sm transition-colors',
-                    generateForm.expiry_option === option.value
-                      ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
-                      : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
-                  ]"
-                >
-                  {{ option.label }}
-                </button>
-              </div>
-              <input
-                v-if="generateForm.expiry_option === 'custom'"
-                v-model.number="generateForm.custom_expiry_days"
-                type="number"
-                min="1"
-                max="3650"
-                required
-                class="input mt-2"
-                :placeholder="t('admin.redeem.customExpiryDays')"
-              />
-            </div>
-            <div>
-              <label class="input-label">{{ t('admin.redeem.count') }}</label>
-              <input
-                v-model.number="generateForm.count"
-                type="number"
-                min="1"
-                max="100"
-                required
-                class="input"
-              />
-            </div>
-            <div class="flex justify-end gap-3 pt-2">
-              <button type="button" @click="showGenerateDialog = false" class="btn btn-secondary">
-                {{ t('common.cancel') }}
-              </button>
-              <button type="submit" :disabled="generating" class="btn btn-primary">
-                {{ generating ? t('admin.redeem.generating') : t('admin.redeem.generate') }}
-              </button>
-            </div>
-          </form>
-        </div>
+    <BaseDialog
+      :show="showGenerateDialog"
+      :title="t('admin.redeem.generateCodesTitle')"
+      :width="generateDialogWidth"
+      :close-on-click-outside="true"
+      @close="closeGenerateDialog"
+    >
+      <div v-if="generateForm.type === 'invitation'" class="mb-5">
+        <ToggleButtonGroup
+          :model-value="generateTab"
+          :options="invitationTabOptions"
+          :allow-empty="false"
+          orientation="horizontal"
+          :label="t('admin.redeem.generateCodesTitle')"
+          @update:model-value="handleGenerateTabChange"
+        />
       </div>
-    </Teleport>
+
+      <form id="generate-redeem-form" @submit.prevent="handleGenerateCodes" class="space-y-4">
+        <!-- 基础设置 -->
+        <div v-show="generateTab === 'basic' || generateForm.type !== 'invitation'" class="space-y-4">
+          <div>
+            <label class="input-label">{{ t('admin.redeem.codeType') }}</label>
+            <Select v-model="generateForm.type" :options="typeOptions" />
+          </div>
+          <!-- 余额/并发类型：显示数值输入 -->
+          <div v-if="generateForm.type !== 'subscription' && generateForm.type !== 'invitation'">
+            <label class="input-label">
+              {{
+                generateForm.type === 'balance'
+                  ? t('admin.redeem.amount')
+                  : t('admin.redeem.columns.value')
+              }}
+            </label>
+            <input
+              v-model.number="generateForm.value"
+              type="number"
+              :step="generateForm.type === 'balance' ? '0.01' : '1'"
+              :min="generateForm.type === 'balance' ? '0.01' : '1'"
+              required
+              class="input"
+            />
+          </div>
+          <!-- 邀请码类型：显示提示信息 -->
+          <div v-if="generateForm.type === 'invitation'" class="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
+            <p class="text-sm text-blue-700 dark:text-blue-300">
+              {{ t('admin.redeem.invitationHint') }}
+            </p>
+          </div>
+          <!-- 订阅类型：显示分组选择和有效天数 -->
+          <template v-if="generateForm.type === 'subscription'">
+            <div>
+              <label class="input-label">{{ t('admin.redeem.selectGroup') }}</label>
+              <Select
+                v-model="generateForm.group_id"
+                :options="subscriptionGroupOptions"
+                :placeholder="t('admin.redeem.selectGroupPlaceholder')"
+              >
+                <template #selected="{ option }">
+                  <GroupBadge
+                    v-if="option"
+                    :name="(option as unknown as GroupOption).label"
+                    :platform="(option as unknown as GroupOption).platform"
+                    :subscription-type="(option as unknown as GroupOption).subscriptionType"
+                    :rate-multiplier="(option as unknown as GroupOption).rate"
+                  />
+                  <span v-else class="text-gray-400">{{
+                    t('admin.redeem.selectGroupPlaceholder')
+                  }}</span>
+                </template>
+                <template #option="{ option, selected }">
+                  <GroupOptionItem
+                    :name="(option as unknown as GroupOption).label"
+                    :platform="(option as unknown as GroupOption).platform"
+                    :subscription-type="(option as unknown as GroupOption).subscriptionType"
+                    :rate-multiplier="(option as unknown as GroupOption).rate"
+                    :description="(option as unknown as GroupOption).description"
+                    :selected="selected"
+                  />
+                </template>
+              </Select>
+            </div>
+            <div>
+              <label class="input-label">{{ t('admin.redeem.validityDays') }}</label>
+              <input
+                v-model.number="generateForm.validity_days"
+                type="number"
+                min="1"
+                max="36500"
+                required
+                class="input"
+              />
+            </div>
+          </template>
+          <div>
+            <label class="input-label">{{ t('admin.redeem.codeExpiry') }}</label>
+            <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <button
+                v-for="option in redeemCodeExpiryOptions"
+                :key="option.value"
+                type="button"
+                @click="generateForm.expiry_option = option.value"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-sm transition-colors',
+                  generateForm.expiry_option === option.value
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <input
+              v-if="generateForm.expiry_option === 'custom'"
+              v-model.number="generateForm.custom_expiry_days"
+              type="number"
+              min="1"
+              max="3650"
+              required
+              class="input mt-2"
+              :placeholder="t('admin.redeem.customExpiryDays')"
+            />
+          </div>
+          <div>
+            <label class="input-label">{{ t('admin.redeem.count') }}</label>
+            <input
+              v-model.number="generateForm.count"
+              type="number"
+              min="1"
+              max="100"
+              required
+              class="input"
+            />
+          </div>
+        </div>
+
+        <!-- 扩展页 1：提前设置新用户资料、限额与自定义属性 -->
+        <div
+          v-if="generateForm.type === 'invitation'"
+          v-show="generateTab === 'user'"
+          class="space-y-4"
+        >
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.redeem.invitationPreset.userHint') }}
+          </p>
+          <div>
+            <label class="input-label">{{ t('admin.users.username') }}</label>
+            <input
+              v-model="invitationPresetForm.username"
+              type="text"
+              maxlength="100"
+              class="input"
+              :placeholder="t('admin.redeem.invitationPreset.usernamePlaceholder')"
+            />
+          </div>
+          <div>
+            <label class="input-label">{{ t('admin.users.form.roleLabel') }}</label>
+            <Select
+              v-model="invitationPresetForm.role"
+              :options="invitationRoleOptions"
+              :searchable="false"
+            />
+          </div>
+          <div>
+            <label class="input-label">{{ t('admin.users.notes') }}</label>
+            <textarea
+              v-model="invitationPresetForm.notes"
+              rows="3"
+              class="input"
+              :placeholder="t('admin.redeem.invitationPreset.notesPlaceholder')"
+            ></textarea>
+          </div>
+          <div>
+            <label class="input-label">{{ t('admin.users.columns.concurrency') }}</label>
+            <input
+              v-model="invitationPresetForm.concurrency"
+              type="number"
+              min="0"
+              step="1"
+              class="input"
+              :placeholder="t('admin.redeem.invitationPreset.concurrencyPlaceholder')"
+            />
+            <p class="input-hint">{{ t('admin.redeem.invitationPreset.concurrencyHint') }}</p>
+          </div>
+          <div>
+            <label class="input-label">{{ t('admin.users.form.rpmLimit') }}</label>
+            <input
+              v-model="invitationPresetForm.rpm_limit"
+              type="number"
+              min="0"
+              step="1"
+              class="input"
+              :placeholder="t('admin.redeem.invitationPreset.rpmPlaceholder')"
+            />
+            <p class="input-hint">{{ t('admin.redeem.invitationPreset.rpmHint') }}</p>
+          </div>
+          <UserAttributeForm
+            v-model="invitationPresetForm.customAttributes"
+            :allow-empty="true"
+          />
+        </div>
+
+        <!-- 扩展页 2：提前设置分组与专属倍率 -->
+        <div
+          v-if="generateForm.type === 'invitation'"
+          v-show="generateTab === 'groups'"
+          class="space-y-6"
+        >
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.redeem.invitationPreset.groupHint') }}
+          </p>
+
+          <!-- 专属分组区域 -->
+          <div v-if="invitationExclusiveGroupConfigs.length > 0">
+            <div class="mb-3 flex items-center gap-2">
+              <div class="h-1.5 w-1.5 rounded-full bg-purple-500"></div>
+              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                {{ t('admin.users.exclusiveGroups') }}
+              </h4>
+              <span class="text-xs text-gray-400">
+                ({{ invitationExclusiveGroupConfigs.filter((c) => c.isSelected).length }}/{{ invitationExclusiveGroupConfigs.length }})
+              </span>
+            </div>
+            <div class="grid gap-3">
+              <div
+                v-for="config in invitationExclusiveGroupConfigs"
+                :key="config.groupId"
+                class="group relative overflow-hidden rounded-xl border-2 p-4 transition-all duration-200"
+                :class="config.isSelected
+                  ? 'border-primary-400 bg-primary-50/50 shadow-sm dark:border-primary-500 dark:bg-primary-900/20'
+                  : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:hover:border-dark-500'"
+              >
+                <div class="flex items-center gap-4">
+                  <div class="flex-shrink-0">
+                    <label class="relative flex h-6 w-6 cursor-pointer items-center justify-center">
+                      <input
+                        type="checkbox"
+                        :checked="config.isSelected"
+                        @change="toggleInvitationExclusiveGroup(config.groupId)"
+                        class="peer sr-only"
+                      />
+                      <div class="h-5 w-5 rounded-md border-2 border-gray-300 transition-all peer-checked:border-primary-500 peer-checked:bg-primary-500 dark:border-dark-500 peer-checked:dark:border-primary-500">
+                        <svg v-if="config.isSelected" class="h-full w-full text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                      </div>
+                    </label>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span class="text-base font-semibold text-gray-900 dark:text-white">{{ config.groupName }}</span>
+                      <span class="inline-flex items-center rounded-full bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
+                        {{ t('admin.groups.exclusive') }}
+                      </span>
+                    </div>
+                    <div class="mt-1.5 flex items-center gap-3 text-sm">
+                      <span class="inline-flex items-center gap-1 text-gray-500 dark:text-gray-400">
+                        <PlatformIcon :platform="config.platform" size="xs" />
+                        <span>{{ config.platform }}</span>
+                      </span>
+                      <span class="text-gray-300 dark:text-dark-500">•</span>
+                      <span class="text-gray-500 dark:text-gray-400">
+                        {{ t('admin.users.defaultRate') }}: <span class="font-medium text-gray-700 dark:text-gray-300">{{ config.defaultRate }}x</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="flex flex-shrink-0 items-center gap-3">
+                    <label class="text-sm font-medium text-gray-600 dark:text-gray-400">{{ t('admin.users.customRate') }}</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      :value="config.customRate ?? ''"
+                      @input="updateInvitationCustomRate(config.groupId, ($event.target as HTMLInputElement).value)"
+                      :placeholder="String(config.defaultRate)"
+                      class="hide-spinner w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 公开分组区域 -->
+          <div v-if="invitationPublicGroupConfigs.length > 0">
+            <div class="mb-3 flex flex-wrap items-center gap-2">
+              <div class="h-1.5 w-1.5 rounded-full bg-green-500"></div>
+              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                {{ invitationRestrictPublicGroups ? t('admin.users.publicGroupsRestricted') : t('admin.users.publicGroups') }}
+              </h4>
+              <span class="text-xs text-gray-400">({{ invitationPublicGroupConfigs.length }})</span>
+              <label class="ml-auto flex cursor-pointer items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+                <input
+                  type="checkbox"
+                  :checked="invitationRestrictPublicGroups"
+                  @change="toggleInvitationRestrictPublicGroups"
+                  class="h-4 w-4 cursor-pointer rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
+                />
+                {{ t('admin.users.restrictPublicGroups') }}
+              </label>
+            </div>
+            <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.users.restrictPublicGroupsHint') }}
+            </p>
+            <div class="grid gap-3">
+              <div
+                v-for="config in invitationPublicGroupConfigs"
+                :key="config.groupId"
+                class="relative overflow-hidden rounded-xl border-2 border-green-200 bg-green-50/50 p-4 dark:border-green-800/50 dark:bg-green-900/10"
+              >
+                <div class="flex items-center gap-4">
+                  <div class="flex-shrink-0">
+                    <input
+                      v-if="invitationRestrictPublicGroups"
+                      type="checkbox"
+                      :checked="config.isSelected"
+                      @change="toggleInvitationPublicGroup(config.groupId)"
+                      class="h-5 w-5 cursor-pointer rounded-md border-2 border-green-400 text-green-600 focus:ring-green-500 dark:border-green-600"
+                    />
+                    <div
+                      v-else
+                      class="flex h-5 w-5 items-center justify-center rounded-md border-2 border-green-400 bg-green-500 dark:border-green-600 dark:bg-green-600"
+                    >
+                      <svg class="h-full w-full text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span class="text-base font-semibold text-gray-900 dark:text-white">{{ config.groupName }}</span>
+                    </div>
+                    <div class="mt-1.5 flex items-center gap-3 text-sm">
+                      <span class="inline-flex items-center gap-1 text-gray-500 dark:text-gray-400">
+                        <PlatformIcon :platform="config.platform" size="xs" />
+                        <span>{{ config.platform }}</span>
+                      </span>
+                      <span class="text-gray-300 dark:text-dark-500">•</span>
+                      <span class="text-gray-500 dark:text-gray-400">
+                        {{ t('admin.users.defaultRate') }}: <span class="font-medium text-gray-700 dark:text-gray-300">{{ config.defaultRate }}x</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="flex flex-shrink-0 items-center gap-3">
+                    <label class="text-sm font-medium text-gray-600 dark:text-gray-400">{{ t('admin.users.customRate') }}</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      :value="config.customRate ?? ''"
+                      @input="updateInvitationCustomRate(config.groupId, ($event.target as HTMLInputElement).value)"
+                      :placeholder="String(config.defaultRate)"
+                      class="hide-spinner w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 无分组提示 -->
+          <div
+            v-if="invitationGroupConfigs.length === 0"
+            class="flex flex-col items-center justify-center py-12 text-center"
+          >
+            <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 dark:bg-dark-700">
+              <svg class="h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+              </svg>
+            </div>
+            <p class="text-gray-500 dark:text-gray-400">{{ t('common.noGroupsAvailable') }}</p>
+          </div>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="flex justify-end gap-3">
+          <button type="button" @click="closeGenerateDialog" class="btn btn-secondary">
+            {{ t('common.cancel') }}
+          </button>
+          <button type="submit" form="generate-redeem-form" :disabled="generating" class="btn btn-primary">
+            {{ generating ? t('admin.redeem.generating') : t('admin.redeem.generate') }}
+          </button>
+        </div>
+      </template>
+    </BaseDialog>
+
+    <TotpStepUpDialog :controller="stepUp" />
 
     <!-- Batch Update Dialog -->
     <Teleport to="body">
@@ -613,6 +875,14 @@ import { useClipboard } from '@/composables/useClipboard'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { hasMorePages, mergePaginatedItems } from '@/composables/useInfiniteScroll'
+import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpBlockReason } from '@/composables/useStepUp'
+import {
+  buildInvitationPresetPayload,
+  countInvitationGroupPresetItems,
+  countInvitationUserPresetFields,
+  createEmptyInvitationPresetForm,
+  type InvitationGroupConfigItem
+} from '@/utils/invitationPreset'
 import { adminAPI } from '@/api/admin'
 import {
   formatDateTime,
@@ -631,8 +901,13 @@ import type { Column } from '@/components/common/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
+import { ToggleButtonGroup, type SelectionOption, type SelectionValue } from '@dsh-plugin/dsh-ui-components-vue'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
+import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -655,6 +930,128 @@ const showGenerateDialog = ref(false)
 const showResultDialog = ref(false)
 const generatedCodes = ref<RedeemCode[]>([])
 const subscriptionGroups = ref<Group[]>([])
+const stepUp = useStepUp()
+
+type GenerateDialogTab = 'basic' | 'user' | 'groups'
+const generateTab = ref<GenerateDialogTab>('basic')
+const invitationPresetForm = reactive(createEmptyInvitationPresetForm())
+const invitationGroupConfigs = ref<InvitationGroupConfigItem[]>([])
+const invitationRestrictPublicGroups = ref(false)
+
+const invitationExclusiveGroupConfigs = computed(() =>
+  invitationGroupConfigs.value.filter((c) => c.isExclusive)
+)
+const invitationPublicGroupConfigs = computed(() =>
+  invitationGroupConfigs.value.filter((c) => !c.isExclusive)
+)
+
+const invitationRoleOptions = computed(() => [
+  { value: 'user', label: t('admin.users.roles.user') },
+  { value: 'admin', label: t('admin.users.roles.admin') }
+])
+
+const invitationTabOptions = computed<SelectionOption[]>(() => {
+  const userCount = countInvitationUserPresetFields(invitationPresetForm)
+  const groupCount = countInvitationGroupPresetItems(
+    invitationGroupConfigs.value,
+    invitationRestrictPublicGroups.value
+  )
+  return [
+    { value: 'basic', label: t('admin.redeem.invitationPreset.tabs.basic') },
+    {
+      value: 'user',
+      label:
+        userCount > 0
+          ? `${t('admin.redeem.invitationPreset.tabs.user')} (${userCount})`
+          : t('admin.redeem.invitationPreset.tabs.user')
+    },
+    {
+      value: 'groups',
+      label:
+        groupCount > 0
+          ? `${t('admin.redeem.invitationPreset.tabs.groups')} (${groupCount})`
+          : t('admin.redeem.invitationPreset.tabs.groups')
+    }
+  ]
+})
+
+const handleGenerateTabChange = (value: SelectionValue) => {
+  if (value === 'basic' || value === 'user' || value === 'groups') {
+    generateTab.value = value
+  }
+}
+
+const generateDialogWidth = computed(() =>
+  generateForm.type === 'invitation' && generateTab.value === 'groups' ? 'wide' : 'normal'
+)
+
+const initInvitationGroupConfigs = () => {
+  invitationRestrictPublicGroups.value = false
+  invitationGroupConfigs.value = subscriptionGroups.value
+    .filter((g) => g.subscription_type === 'standard' && g.status === 'active')
+    .map((g) => ({
+      groupId: g.id,
+      groupName: g.name,
+      platform: g.platform,
+      isExclusive: g.is_exclusive,
+      defaultRate: g.rate_multiplier,
+      customRate: null,
+      isSelected: !g.is_exclusive
+    }))
+}
+
+const resetInvitationPresetState = () => {
+  generateTab.value = 'basic'
+  Object.assign(invitationPresetForm, createEmptyInvitationPresetForm())
+  initInvitationGroupConfigs()
+}
+
+const openGenerateDialog = () => {
+  resetInvitationPresetState()
+  showGenerateDialog.value = true
+}
+
+const closeGenerateDialog = () => {
+  showGenerateDialog.value = false
+}
+
+const toggleInvitationExclusiveGroup = (groupId: number) => {
+  const config = invitationGroupConfigs.value.find((c) => c.groupId === groupId)
+  if (config && config.isExclusive) {
+    config.isSelected = !config.isSelected
+  }
+}
+
+const toggleInvitationPublicGroup = (groupId: number) => {
+  const config = invitationGroupConfigs.value.find((c) => c.groupId === groupId)
+  if (config && !config.isExclusive) {
+    config.isSelected = !config.isSelected
+  }
+}
+
+const toggleInvitationRestrictPublicGroups = () => {
+  invitationRestrictPublicGroups.value = !invitationRestrictPublicGroups.value
+  if (!invitationRestrictPublicGroups.value) {
+    for (const config of invitationGroupConfigs.value) {
+      if (!config.isExclusive) {
+        config.isSelected = true
+      }
+    }
+  }
+}
+
+const updateInvitationCustomRate = (groupId: number, value: string) => {
+  const config = invitationGroupConfigs.value.find((c) => c.groupId === groupId)
+  if (!config) {
+    return
+  }
+  if (value === '' || value === null || value === undefined) {
+    config.customRate = null
+    return
+  }
+  const numValue = parseFloat(value)
+  config.customRate = Number.isNaN(numValue) ? null : numValue
+}
 
 // 订阅类型分组选项
 const subscriptionGroupOptions = computed(() => {
@@ -846,14 +1243,17 @@ const generateForm = reactive({
   custom_expiry_days: 7
 })
 
-// 监听类型变化，邀请码类型时自动设置 value 为 0
+// 监听类型变化，邀请码类型时自动设置 value 为 0；非邀请码时回到基础页签
 watch(
   () => generateForm.type,
   (newType) => {
     if (newType === 'invitation') {
       generateForm.value = 0
-    } else if (generateForm.value === 0) {
-      generateForm.value = 10
+    } else {
+      generateTab.value = 'basic'
+      if (generateForm.value === 0) {
+        generateForm.value = 10
+      }
     }
   }
 )
@@ -1036,6 +1436,14 @@ const buildBatchUpdateFields = (): BatchUpdateRedeemCodeFields | null => {
   return Object.keys(fields).length > 0 ? fields : null
 }
 
+const isOptionalLimitInvalid = (value: string | number | null): boolean => {
+  if (value === null || value === undefined || value === '') {
+    return false
+  }
+  const num = typeof value === 'number' ? value : Number(String(value).trim())
+  return !Number.isInteger(num) || num < 0
+}
+
 const handleGenerateCodes = async () => {
   // 订阅类型必须选择分组
   if (generateForm.type === 'subscription' && !generateForm.group_id) {
@@ -1049,16 +1457,38 @@ const handleGenerateCodes = async () => {
     return
   }
 
+  if (
+    generateForm.type === 'invitation' &&
+    (isOptionalLimitInvalid(invitationPresetForm.concurrency) ||
+      isOptionalLimitInvalid(invitationPresetForm.rpm_limit))
+  ) {
+    appStore.showError(t('admin.redeem.invitationPreset.invalidLimit'))
+    return
+  }
+
+  const invitationPreset =
+    generateForm.type === 'invitation'
+      ? buildInvitationPresetPayload(
+          invitationPresetForm,
+          invitationGroupConfigs.value,
+          invitationRestrictPublicGroups.value
+        )
+      : undefined
+
   generating.value = true
   try {
-    const result = await adminAPI.redeem.generate(
-      generateForm.count,
-      generateForm.type,
-      generateForm.value,
-      generateForm.type === 'subscription' ? generateForm.group_id : undefined,
-      generateForm.type === 'subscription' ? generateForm.validity_days : undefined,
-      expiresInDays
-    )
+    const runGenerate = () =>
+      adminAPI.redeem.generate(
+        generateForm.count,
+        generateForm.type,
+        generateForm.value,
+        generateForm.type === 'subscription' ? generateForm.group_id : undefined,
+        generateForm.type === 'subscription' ? generateForm.validity_days : undefined,
+        expiresInDays,
+        invitationPreset
+      )
+    const result =
+      invitationPreset?.role === 'admin' ? await stepUp.run(runGenerate) : await runGenerate()
     showGenerateDialog.value = false
     generatedCodes.value = result
     showResultDialog.value = true
@@ -1067,10 +1497,21 @@ const handleGenerateCodes = async () => {
     generateForm.validity_days = 30
     generateForm.expiry_option = 'never'
     generateForm.custom_expiry_days = 7
+    resetInvitationPresetState()
     loadCodes()
   } catch (error: any) {
-    appStore.showError(error.response?.data?.detail || t('admin.redeem.failedToGenerate'))
-    console.error('Error generating codes:', error)
+    if (isStepUpCancelled(error)) {
+      // 用户主动取消二次验证：静默返回，表单保持打开。
+    } else if (isStepUpBlocked(error)) {
+      appStore.showError(
+        stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
+          ? t('stepUp.adminApiKeyForbidden')
+          : t('stepUp.notEnabled')
+      )
+    } else {
+      appStore.showError(error.response?.data?.detail || error?.message || t('admin.redeem.failedToGenerate'))
+      console.error('Error generating codes:', error)
+    }
   } finally {
     generating.value = false
   }
@@ -1186,11 +1627,12 @@ const handleBatchUpdate = async () => {
   }
 }
 
-// 加载订阅类型分组
+// 加载订阅与标准分组
 const loadSubscriptionGroups = async () => {
   try {
     const groups = await adminAPI.groups.getAll()
     subscriptionGroups.value = groups
+    initInvitationGroupConfigs()
   } catch (error) {
     console.error('Error loading subscription groups:', error)
   }
@@ -1206,3 +1648,14 @@ onUnmounted(() => {
   abortController?.abort()
 })
 </script>
+
+<style scoped>
+.hide-spinner::-webkit-outer-spin-button,
+.hide-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.hide-spinner {
+  -moz-appearance: textfield;
+}
+</style>

@@ -1981,6 +1981,18 @@ export interface UsageCleanupTask {
   updated_at: string
 }
 
+export interface InvitationUserPreset {
+  username?: string
+  role?: 'user' | 'admin'
+  notes?: string
+  concurrency?: number
+  rpm_limit?: number
+  custom_attributes?: Record<number, string>
+  allowed_groups?: number[]
+  restrict_public_groups?: boolean
+  group_rates?: Record<number, number>
+}
+
 export interface RedeemCode {
   id: number
   code: string
@@ -1995,6 +2007,7 @@ export interface RedeemCode {
   notes?: string
   group_id?: number | null // 订阅类型专用
   validity_days?: number // 订阅类型专用
+  invitation_preset?: InvitationUserPreset | null
   user?: User
   group?: Group // 关联的分组
 }
@@ -2007,6 +2020,7 @@ export interface GenerateRedeemCodesRequest {
   validity_days?: number // 订阅类型专用
   expires_at?: string | null
   expires_in_days?: number
+  invitation_preset?: InvitationUserPreset
 }
 
 export interface BatchUpdateRedeemCodeFields {

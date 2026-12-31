@@ -7,6 +7,7 @@ import { apiClient } from '../client'
 import type {
   RedeemCode,
   GenerateRedeemCodesRequest,
+  InvitationUserPreset,
   BatchUpdateRedeemCodeFields,
   RedeemCodeType,
   PaginatedResponse
@@ -70,7 +71,8 @@ export async function generate(
   value: number,
   groupId?: number | null,
   validityDays?: number,
-  expiresInDays?: number | null
+  expiresInDays?: number | null,
+  invitationPreset?: InvitationUserPreset
 ): Promise<RedeemCode[]> {
   const payload: GenerateRedeemCodesRequest = {
     count,
@@ -84,6 +86,9 @@ export async function generate(
     if (validityDays && validityDays > 0) {
       payload.validity_days = validityDays
     }
+  }
+  if (type === 'invitation' && invitationPreset) {
+    payload.invitation_preset = invitationPreset
   }
   if (expiresInDays && expiresInDays > 0) {
     payload.expires_in_days = expiresInDays

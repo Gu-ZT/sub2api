@@ -342,6 +342,23 @@ export default {
       localTimeZoneHint: 'Custom time is interpreted in your browser time zone ({timezone}).',
       groupRequired: 'Please select a subscription group',
       days: ' days',
+      invitationPreset: {
+        tabs: {
+          basic: 'Basic',
+          user: 'User Preset',
+          groups: 'Groups'
+        },
+        userHint: 'All fields are optional; leave blank to keep the default signup settings.',
+        usernamePlaceholder: 'Leave blank to skip preset username',
+        notesPlaceholder: 'Leave blank to skip preset notes',
+        concurrencyPlaceholder: 'Blank for default, 0 = unlimited',
+        concurrencyHint: 'Leave blank to use the default signup concurrency; 0 means unlimited.',
+        rpmPlaceholder: 'Blank for default, 0 = unlimited',
+        rpmHint: 'Leave blank to use the default signup RPM; 0 means unlimited; fallback when group rpm_limit is unset.',
+        groupHint: 'Pre-configure exclusive groups, public group restrictions, and custom rates for new users.',
+        badge: 'Preset',
+        invalidLimit: 'Concurrency and RPM must be blank or non-negative integers'
+      },
       status: {
         unused: 'Unused',
         used: 'Used',
