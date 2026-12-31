@@ -341,14 +341,15 @@ func (r *activityRepository) ListActiveUsersUsageByGroups(ctx context.Context, g
 		return nil, nil
 	}
 	rows, err := r.sql.QueryContext(ctx, `
-		SELECT u.id, COALESCE(u.username, ''), COALESCE(u.avatar_url, ''), SUM(ul.actual_cost) AS usage_cost
+		SELECT u.id, COALESCE(u.username, ''), COALESCE(ua.url, ''), SUM(ul.actual_cost) AS usage_cost
 		FROM usage_logs ul
 		INNER JOIN users u ON u.id = ul.user_id AND u.deleted_at IS NULL
+		LEFT JOIN user_avatars ua ON ua.user_id = u.id
 		WHERE ul.group_id = ANY($1)
 			AND ul.created_at >= $2
 			AND ul.created_at < $3
 			AND ul.actual_cost > 0
-		GROUP BY u.id, u.username, u.avatar_url
+		GROUP BY u.id, u.username, ua.url
 		HAVING SUM(ul.actual_cost) > 0
 		ORDER BY usage_cost DESC, u.id ASC
 	`, pq.Array(groupIDs), startsAt.UTC(), endsAt.UTC())
@@ -390,11 +391,12 @@ func (r *activityRepository) ListRewardsByActivityID(ctx context.Context, activi
 	rows, err := r.sql.QueryContext(ctx, `
 		SELECT
 			ar.id, ar.activity_id, ar.user_id,
-			COALESCE(u.username, ''), COALESCE(u.avatar_url, ''),
+			COALESCE(u.username, ''), COALESCE(ua.url, ''),
 			ar.rank, ar.tier_name, ar.amount, ar.usage_cost,
 			ar.status, ar.error_message, ar.paid_at, ar.created_at
 		FROM activity_rewards ar
 		LEFT JOIN users u ON u.id = ar.user_id
+		LEFT JOIN user_avatars ua ON ua.user_id = ar.user_id
 		WHERE ar.activity_id = $1
 		ORDER BY ar.rank ASC, ar.amount DESC, ar.id ASC
 	`, activityID)
