@@ -185,6 +185,8 @@ export default {
     plugins: '插件管理',
     proxies: 'IP管理',
     redeemCodes: '兑换码',
+    activities: '活动中心',
+    activityManagement: '活动管理',
     ops: '运维监控',
     promoCodes: '优惠码',
     settings: '系统设置',

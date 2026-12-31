@@ -185,6 +185,8 @@ export default {
     plugins: 'Plugins',
     proxies: 'Proxies',
     redeemCodes: 'Redeem Codes',
+    activities: 'Activities',
+    activityManagement: 'Activities',
     ops: 'Ops',
     promoCodes: 'Promo Codes',
     settings: 'Settings',
