@@ -57,7 +57,20 @@ export default {
     podiumBronze: 'Bronze',
     quotaUnit: '{count} winner(s)',
     rewardAmount: '${amount}',
-    discountRate: '{rate}x'
+    discountRate: '{rate}x',
+    participationTitle: 'Participation',
+    liveRankingTitle: 'Participation & Live Ranking',
+    participantCount: '{count} participant(s)',
+    joined: 'Joined',
+    notJoined: 'Not joined yet',
+    myRank: 'Your rank: #{rank}',
+    totalUsage: 'Total spend: ${amount}',
+    usageAmount: 'Spend ${amount}',
+    meTag: 'You',
+    refreshParticipation: 'Refresh',
+    upcomingParticipation: 'Participation will appear once the activity starts',
+    noParticipants: 'No eligible participants yet',
+    truncatedHint: 'Showing top {shown} of {total} participants'
   },
   card: {
     poolHighlight: 'Pool ${amount} · {count} winner(s)',
@@ -112,12 +125,22 @@ export default {
     },
     actions: {
       edit: 'Edit',
+      participation: 'Participants',
       rewards: 'Winners',
       settle: 'Settle Now',
       retry: 'Retry Failed',
       enable: 'Enable',
       disable: 'Disable',
       delete: 'Delete'
+    },
+    participation: {
+      title: 'Participation & Usage',
+      participantCount: 'Participants',
+      totalUsage: 'Total Spend',
+      rank: 'Rank',
+      user: 'User',
+      usage: 'Activity Spend',
+      empty: 'No eligible participants yet'
     },
     rewards: {
       title: 'Reward Payout Details',

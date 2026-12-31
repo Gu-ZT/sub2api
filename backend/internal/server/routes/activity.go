@@ -37,6 +37,7 @@ func RegisterActivityRoutes(
 		adminActivities.POST("", h.Activity.AdminCreate)
 		adminActivities.PUT("/:id", h.Activity.AdminUpdate)
 		adminActivities.DELETE("/:id", h.Activity.AdminDelete)
+		adminActivities.GET("/:id/participation", h.Activity.AdminGetParticipation)
 		adminActivities.GET("/:id/rewards", h.Activity.AdminListRewards)
 		adminActivities.POST("/:id/settle", h.Activity.AdminSettle)
 		adminActivities.POST("/:id/retry-rewards", h.Activity.AdminRetryRewards)

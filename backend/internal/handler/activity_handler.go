@@ -19,7 +19,7 @@ func NewActivityHandler(activityService *service.ActivityService) *ActivityHandl
 	return &ActivityHandler{activityService: activityService}
 }
 
-// ListVisible 返回当前用户有权访问任一选定分组的活动列表。
+// ListVisible 返回当前用户有权访问任一选定分组的活动列表（管理员可见全部非停用活动）。
 // GET /api/v1/activities
 func (h *ActivityHandler) ListVisible(c *gin.Context) {
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
@@ -27,7 +27,9 @@ func (h *ActivityHandler) ListVisible(c *gin.Context) {
 		response.Unauthorized(c, "User not authenticated")
 		return
 	}
-	items, err := h.activityService.ListVisibleActivitiesForUser(c.Request.Context(), subject.UserID)
+	role, _ := middleware2.GetUserRoleFromContext(c)
+	isAdmin := role == service.RoleAdmin
+	items, err := h.activityService.ListVisibleActivitiesForUser(c.Request.Context(), subject.UserID, isAdmin)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -35,7 +37,7 @@ func (h *ActivityHandler) ListVisible(c *gin.Context) {
 	response.Success(c, items)
 }
 
-// GetVisibleDetail 返回单个可见活动详情（活动结束后包含脱敏获奖名单，不含邮箱）。
+// GetVisibleDetail 返回单个可见活动详情（含参与情况与实时排名，管理员额外可见具体用量；活动结束后包含脱敏获奖名单）。
 // GET /api/v1/activities/:id
 func (h *ActivityHandler) GetVisibleDetail(c *gin.Context) {
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
@@ -48,7 +50,9 @@ func (h *ActivityHandler) GetVisibleDetail(c *gin.Context) {
 		response.BadRequest(c, "Invalid activity ID")
 		return
 	}
-	detail, err := h.activityService.GetVisibleActivityDetailForUser(c.Request.Context(), subject.UserID, id)
+	role, _ := middleware2.GetUserRoleFromContext(c)
+	isAdmin := role == service.RoleAdmin
+	detail, err := h.activityService.GetVisibleActivityDetailForUser(c.Request.Context(), subject.UserID, id, isAdmin)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -142,6 +146,26 @@ func (h *ActivityHandler) AdminDelete(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{"message": "Activity deleted successfully"})
+}
+
+// AdminGetParticipation 返回管理端活动参与情况及具体用量明细。
+// GET /api/v1/admin/activities/:id/participation
+func (h *ActivityHandler) AdminGetParticipation(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "Invalid activity ID")
+		return
+	}
+	var actorID int64
+	if subject, ok := middleware2.GetAuthSubjectFromContext(c); ok {
+		actorID = subject.UserID
+	}
+	participation, err := h.activityService.GetAdminActivityParticipation(c.Request.Context(), id, actorID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, participation)
 }
 
 // AdminListRewards 返回活动获奖及发奖明细。

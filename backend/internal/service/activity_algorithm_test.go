@@ -262,3 +262,67 @@ func TestResolveBestDiscountMultiplier(t *testing.T) {
 	require.Equal(t, 1.2, ResolveBestDiscountMultiplier(rules, 20, base.Add(10*time.Minute)))
 	require.Equal(t, 1.0, ResolveBestDiscountMultiplier(rules, 99, base.Add(10*time.Minute)))
 }
+
+func TestBuildActivityParticipation(t *testing.T) {
+	users := []ActivityActiveUser{
+		{UserID: 3, Username: "charlie", UsageCost: 15.25},
+		{UserID: 2, Username: "bob", UsageCost: 50.5},
+		{UserID: 1, Username: "alice", UsageCost: 50.5},
+		{UserID: 4, Username: "", UsageCost: 5.0},
+	}
+
+	t.Run("user sees live ranking without usage amounts", func(t *testing.T) {
+		got := BuildActivityParticipation(ActivityTypeUsageRanking, users, 2, false, 10)
+		require.Equal(t, 4, got.ParticipantCount)
+		require.True(t, got.CurrentUserJoined)
+		require.Equal(t, 2, got.CurrentUserRank)
+		require.Nil(t, got.CurrentUserUsageCost)
+		require.Nil(t, got.TotalUsageCost)
+		require.Len(t, got.Participants, 4)
+
+		require.Equal(t, "alice", got.Participants[0].Username)
+		require.Equal(t, 1, got.Participants[0].Rank)
+		require.Equal(t, "bob", got.Participants[1].Username)
+		require.Equal(t, 2, got.Participants[1].Rank)
+		require.True(t, got.Participants[1].IsCurrentUser)
+		require.Equal(t, "用户 #4", got.Participants[3].Username)
+		for _, p := range got.Participants {
+			require.Nil(t, p.UsageCost)
+		}
+	})
+
+	t.Run("admin sees live ranking with exact usage amounts", func(t *testing.T) {
+		got := BuildActivityParticipation(ActivityTypeUsageRanking, users, 2, true, 10)
+		require.NotNil(t, got.TotalUsageCost)
+		require.InDelta(t, 121.25, *got.TotalUsageCost, 0.0001)
+		require.NotNil(t, got.CurrentUserUsageCost)
+		require.InDelta(t, 50.5, *got.CurrentUserUsageCost, 0.0001)
+		require.NotNil(t, got.Participants[0].UsageCost)
+		require.InDelta(t, 50.5, *got.Participants[0].UsageCost, 0.0001)
+	})
+
+	t.Run("user lottery list is sorted by name and hides rank and usage", func(t *testing.T) {
+		got := BuildActivityParticipation(ActivityTypeLottery, users, 3, false, 10)
+		require.Equal(t, 4, got.ParticipantCount)
+		require.True(t, got.CurrentUserJoined)
+		require.Equal(t, 0, got.CurrentUserRank)
+		require.Nil(t, got.TotalUsageCost)
+		require.Equal(t, "alice", got.Participants[0].Username)
+		require.Equal(t, "bob", got.Participants[1].Username)
+		require.Equal(t, "charlie", got.Participants[2].Username)
+		require.True(t, got.Participants[2].IsCurrentUser)
+		for _, p := range got.Participants {
+			require.Equal(t, 0, p.Rank)
+			require.Nil(t, p.UsageCost)
+		}
+	})
+
+	t.Run("truncation keeps full statistics", func(t *testing.T) {
+		got := BuildActivityParticipation(ActivityTypeUsageRanking, users, 4, true, 2)
+		require.Equal(t, 4, got.ParticipantCount)
+		require.Equal(t, 4, got.CurrentUserRank)
+		require.NotNil(t, got.TotalUsageCost)
+		require.InDelta(t, 121.25, *got.TotalUsageCost, 0.0001)
+		require.Len(t, got.Participants, 2)
+	})
+}

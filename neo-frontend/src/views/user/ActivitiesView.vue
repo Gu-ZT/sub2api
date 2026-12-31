@@ -280,6 +280,174 @@
           </template>
         </div>
 
+        <!-- 参与情况与实时排名（所有可见用户可见；具体用量仅管理员由后端下发并展示） -->
+        <div
+          v-if="activeDetail.participation"
+          class="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-dark-600"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+              {{
+                activeDetail.type === 'usage_ranking'
+                  ? t('activity.detail.liveRankingTitle')
+                  : t('activity.detail.participationTitle')
+              }}
+            </h3>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700"
+              :disabled="participationRefreshing"
+              @click="refreshActiveDetail"
+            >
+              <Icon name="refresh" size="xs" :class="participationRefreshing ? 'animate-spin' : ''" />
+              <span>{{ t('activity.detail.refreshParticipation') }}</span>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="rounded-md bg-gray-100 px-2 py-1 font-medium text-gray-700 dark:bg-dark-700 dark:text-gray-200">
+              {{ t('activity.detail.participantCount', { count: activeDetail.participation.participant_count }) }}
+            </span>
+            <span
+              :class="[
+                'badge',
+                activeDetail.participation.current_user_joined ? 'badge-success' : 'badge-gray'
+              ]"
+            >
+              {{
+                activeDetail.participation.current_user_joined
+                  ? t('activity.detail.joined')
+                  : t('activity.detail.notJoined')
+              }}
+            </span>
+            <span
+              v-if="
+                activeDetail.type === 'usage_ranking' &&
+                activeDetail.participation.current_user_rank
+              "
+              class="badge badge-primary"
+            >
+              {{ t('activity.detail.myRank', { rank: activeDetail.participation.current_user_rank }) }}
+            </span>
+            <span
+              v-if="typeof activeDetail.participation.total_usage_cost === 'number'"
+              class="rounded-md bg-amber-50 px-2 py-1 font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+            >
+              {{
+                t('activity.detail.totalUsage', {
+                  amount: formatUsageCost(activeDetail.participation.total_usage_cost)
+                })
+              }}
+            </span>
+            <span
+              v-if="typeof activeDetail.participation.current_user_usage_cost === 'number'"
+              class="rounded-md bg-primary-50 px-2 py-1 font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+            >
+              {{
+                t('activity.detail.usageAmount', {
+                  amount: formatUsageCost(activeDetail.participation.current_user_usage_cost)
+                })
+              }}
+            </span>
+          </div>
+
+          <div
+            v-if="getPhase(activeDetail) === 'upcoming'"
+            class="rounded-lg border border-dashed border-gray-200 py-5 text-center text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
+          >
+            {{ t('activity.detail.upcomingParticipation') }}
+          </div>
+          <div
+            v-else-if="activeDetail.participation.participants.length === 0"
+            class="rounded-lg border border-dashed border-gray-200 py-5 text-center text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
+          >
+            {{ t('activity.detail.noParticipants') }}
+          </div>
+          <template v-else>
+            <div class="max-h-72 space-y-2 overflow-y-auto pr-1">
+              <div
+                v-for="(p, idx) in activeDetail.participation.participants"
+                :key="`${p.rank || 0}-${p.username}-${idx}`"
+                :class="[
+                  'flex items-center justify-between gap-3 rounded-xl border px-3 py-2 transition-colors',
+                  getParticipantCardClass(p)
+                ]"
+              >
+                <div class="flex min-w-0 items-center gap-2.5">
+                  <span
+                    v-if="activeDetail.type === 'usage_ranking' && p.rank"
+                    :class="[
+                      'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                      rankBadgeClassByValue(toPodiumRank(p.rank))
+                    ]"
+                  >
+                    {{ p.rank }}
+                  </span>
+                  <img
+                    v-if="p.avatar_url"
+                    :src="p.avatar_url"
+                    :alt="p.username"
+                    :class="[
+                      'h-7 w-7 shrink-0 rounded-full object-cover',
+                      activeDetail.type === 'usage_ranking'
+                        ? avatarRingClassByValue(toPodiumRank(p.rank))
+                        : ''
+                    ]"
+                  />
+                  <div
+                    v-else
+                    class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary-100 text-xs font-semibold text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                  >
+                    {{ getInitial(p.username) }}
+                  </div>
+                  <div class="flex min-w-0 items-center gap-1.5">
+                    <p class="truncate text-sm font-medium text-gray-900 dark:text-white">
+                      {{ p.username }}
+                    </p>
+                    <span
+                      v-if="p.is_current_user"
+                      class="shrink-0 rounded bg-primary-100 px-1.5 py-0.5 text-[11px] font-semibold text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                    >
+                      {{ t('activity.detail.meTag') }}
+                    </span>
+                    <span
+                      v-if="activeDetail.type === 'usage_ranking' && toPodiumRank(p.rank)"
+                      :class="[
+                        'shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold',
+                        podiumTagClass(toPodiumRank(p.rank)!)
+                      ]"
+                    >
+                      {{ getPodiumLabel(toPodiumRank(p.rank)!) }}
+                    </span>
+                  </div>
+                </div>
+                <span
+                  v-if="typeof p.usage_cost === 'number'"
+                  :class="[
+                    'shrink-0 text-xs font-semibold',
+                    activeDetail.type === 'usage_ranking' && toPodiumRank(p.rank)
+                      ? podiumAmountClass(toPodiumRank(p.rank)!)
+                      : 'text-gray-700 dark:text-gray-200'
+                  ]"
+                >
+                  ${{ formatUsageCost(p.usage_cost) }}
+                </span>
+              </div>
+            </div>
+            <p
+              v-if="activeDetail.participation.participants.length < activeDetail.participation.participant_count"
+              class="text-center text-xs text-gray-400 dark:text-gray-500"
+            >
+              {{
+                t('activity.detail.truncatedHint', {
+                  shown: activeDetail.participation.participants.length,
+                  total: activeDetail.participation.participant_count
+                })
+              }}
+            </p>
+          </template>
+        </div>
+
         <!-- 获奖名单：仅在活动结束后显示头像与用户名，绝不显示邮箱 -->
         <div
           v-if="
@@ -386,6 +554,7 @@ import {
 import type {
   ActivityType,
   PublicActivityDetail,
+  PublicActivityParticipant,
   PublicActivitySummary,
   PublicActivityWinner
 } from '@/types/activity'
@@ -409,6 +578,7 @@ let clockTimer: ReturnType<typeof setInterval> | null = null
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
+const participationRefreshing = ref(false)
 const activeDetail = ref<PublicActivityDetail | null>(null)
 
 const phaseFilterOptions = computed(() => [
@@ -471,6 +641,10 @@ const formatTimeHint = (item: PublicActivitySummary): string => {
 
 const formatAmount = (amount: number): string => {
   return Number.isInteger(amount) ? String(amount) : amount.toFixed(2)
+}
+
+const formatUsageCost = (amount: number): string => {
+  return amount.toFixed(4)
 }
 
 const cardHighlight = (item: PublicActivitySummary): string => {
@@ -582,8 +756,14 @@ const getPodiumLabel = (rank: 1 | 2 | 3): string => {
   return t('activity.detail.podiumBronze')
 }
 
-const getWinnerCardClass = (winner: PublicActivityWinner, idx: number): string => {
-  const rank = getWinnerPodiumRank(winner, idx)
+const toPodiumRank = (rank?: number): 1 | 2 | 3 | null => {
+  if (rank === 1 || rank === 2 || rank === 3) {
+    return rank
+  }
+  return null
+}
+
+const cardClassByPodium = (rank: 1 | 2 | 3 | null): string => {
   if (rank === 1) {
     return 'border-amber-300 bg-gradient-to-r from-amber-50/90 to-yellow-50/40 dark:border-amber-500/50 dark:from-amber-950/40 dark:to-amber-900/10'
   }
@@ -596,8 +776,7 @@ const getWinnerCardClass = (winner: PublicActivityWinner, idx: number): string =
   return 'border-gray-200 dark:border-dark-600'
 }
 
-const getWinnerRankBadgeClass = (winner: PublicActivityWinner, idx: number): string => {
-  const rank = getWinnerPodiumRank(winner, idx)
+const rankBadgeClassByValue = (rank: 1 | 2 | 3 | null): string => {
   if (rank === 1) {
     return 'bg-amber-400 text-amber-950 shadow-sm dark:bg-amber-500 dark:text-amber-950'
   }
@@ -610,8 +789,7 @@ const getWinnerRankBadgeClass = (winner: PublicActivityWinner, idx: number): str
   return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
 }
 
-const getWinnerAvatarRingClass = (winner: PublicActivityWinner, idx: number): string => {
-  const rank = getWinnerPodiumRank(winner, idx)
+const avatarRingClassByValue = (rank: 1 | 2 | 3 | null): string => {
   if (rank === 1) {
     return 'ring-2 ring-amber-400 dark:ring-amber-500'
   }
@@ -623,6 +801,28 @@ const getWinnerAvatarRingClass = (winner: PublicActivityWinner, idx: number): st
   }
   return ''
 }
+
+const getParticipantCardClass = (p: PublicActivityParticipant): string => {
+  if (activeDetail.value?.type === 'usage_ranking') {
+    const podium = toPodiumRank(p.rank)
+    if (podium) {
+      return cardClassByPodium(podium)
+    }
+  }
+  if (p.is_current_user) {
+    return 'border-primary-300 bg-primary-50/40 dark:border-primary-500/50 dark:bg-primary-950/20'
+  }
+  return 'border-gray-200 dark:border-dark-600'
+}
+
+const getWinnerCardClass = (winner: PublicActivityWinner, idx: number): string =>
+  cardClassByPodium(getWinnerPodiumRank(winner, idx))
+
+const getWinnerRankBadgeClass = (winner: PublicActivityWinner, idx: number): string =>
+  rankBadgeClassByValue(getWinnerPodiumRank(winner, idx))
+
+const getWinnerAvatarRingClass = (winner: PublicActivityWinner, idx: number): string =>
+  avatarRingClassByValue(getWinnerPodiumRank(winner, idx))
 
 const podiumTagClass = (rank: 1 | 2 | 3): string => {
   if (rank === 1) {
@@ -666,6 +866,21 @@ const openDetail = async (item: PublicActivitySummary) => {
     appStore.showError(error?.message || t('activity.loadFailed'))
   } finally {
     detailLoading.value = false
+  }
+}
+
+const refreshActiveDetail = async () => {
+  if (!activeDetail.value) {
+    return
+  }
+  participationRefreshing.value = true
+  try {
+    activeDetail.value = await activityAPI.getDetail(activeDetail.value.id)
+    nowMs.value = Date.now()
+  } catch (error: any) {
+    appStore.showError(error?.message || t('activity.loadFailed'))
+  } finally {
+    participationRefreshing.value = false
   }
 }
 

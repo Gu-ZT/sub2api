@@ -6,6 +6,7 @@ import type {
   ActivityType,
   ActivityWritePayload,
   PublicActivityDetail,
+  PublicActivityParticipation,
   PublicActivitySummary
 } from '@/types/activity'
 
@@ -39,6 +40,12 @@ export const adminActivityAPI = {
   },
   async delete(id: number): Promise<void> {
     await apiClient.delete(`/admin/activities/${id}`)
+  },
+  async getParticipation(id: number): Promise<PublicActivityParticipation> {
+    const { data } = await apiClient.get<PublicActivityParticipation>(
+      `/admin/activities/${id}/participation`
+    )
+    return data
   },
   async listRewards(id: number): Promise<ActivityReward[]> {
     const { data } = await apiClient.get<ActivityReward[]>(`/admin/activities/${id}/rewards`)

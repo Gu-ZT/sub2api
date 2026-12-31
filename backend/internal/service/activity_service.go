@@ -15,7 +15,10 @@ import (
 // ErrActivityNotFound 表示目标活动不存在。
 var ErrActivityNotFound = infraerrors.NotFound("ACTIVITY_NOT_FOUND", "activity not found")
 
-const activityDiscountCacheTTL = 10 * time.Second
+const (
+	activityDiscountCacheTTL       = 10 * time.Second
+	activityDetailParticipantLimit = 100
+)
 
 // ActivityService 负责活动管理、用户可见性过滤、奖励结算发放及限时折扣倍率缓存解析。
 type ActivityService struct {
@@ -487,9 +490,64 @@ func toPublicActivitySummary(act *Activity, visibleGroups map[int64]Group) (Publ
 	}, true
 }
 
-// ListVisibleActivitiesForUser 返回当前用户可访问任一选定分组的活动列表（OR 规则）。
-func (s *ActivityService) ListVisibleActivitiesForUser(ctx context.Context, userID int64) ([]PublicActivitySummary, error) {
-	visibleGroups, err := s.buildUserVisibleGroups(ctx, userID)
+func (s *ActivityService) buildVisibleGroupsForRole(ctx context.Context, userID int64, isAdmin bool) (map[int64]Group, error) {
+	if !isAdmin {
+		return s.buildUserVisibleGroups(ctx, userID)
+	}
+	result := make(map[int64]Group)
+	if s.groupRepo == nil {
+		return result, nil
+	}
+	groups, err := s.groupRepo.ListActive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range groups {
+		result[g.ID] = g
+	}
+	return result, nil
+}
+
+func (s *ActivityService) loadActivityParticipation(
+	ctx context.Context,
+	act *Activity,
+	currentUserID int64,
+	isAdmin bool,
+	now time.Time,
+) (*PublicActivityParticipation, error) {
+	if now.Before(act.StartsAt) {
+		out := &PublicActivityParticipation{
+			Participants: []PublicActivityParticipant{},
+		}
+		if isAdmin {
+			zero := 0.0
+			out.TotalUsageCost = &zero
+		}
+		return out, nil
+	}
+	windowEnd := now
+	if !now.Before(act.EndsAt) {
+		windowEnd = act.EndsAt
+	}
+	activeUsers, err := s.repo.ListActiveUsersUsageByGroups(ctx, act.GroupIDs, act.StartsAt, windowEnd)
+	if err != nil {
+		return nil, err
+	}
+	return BuildActivityParticipation(act.Type, activeUsers, currentUserID, isAdmin, activityDetailParticipantLimit), nil
+}
+
+// GetAdminActivityParticipation 返回管理端指定活动（含停用）的参与情况与具体用量明细。
+func (s *ActivityService) GetAdminActivityParticipation(ctx context.Context, activityID, actorUserID int64) (*PublicActivityParticipation, error) {
+	act, err := s.repo.GetByID(ctx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	return s.loadActivityParticipation(ctx, act, actorUserID, true, time.Now().UTC())
+}
+
+// ListVisibleActivitiesForUser 返回当前用户可访问任一选定分组的活动列表（OR 规则）；管理员可查看全部非停用活动。
+func (s *ActivityService) ListVisibleActivitiesForUser(ctx context.Context, userID int64, isAdmin bool) ([]PublicActivitySummary, error) {
+	visibleGroups, err := s.buildVisibleGroupsForRole(ctx, userID, isAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -528,9 +586,10 @@ func (s *ActivityService) ListVisibleActivitiesForUser(ctx context.Context, user
 	return out, nil
 }
 
-// GetVisibleActivityDetailForUser 返回单个可见活动详情；结束后附带仅含头像与用户名的获奖名单。
-func (s *ActivityService) GetVisibleActivityDetailForUser(ctx context.Context, userID, activityID int64) (*PublicActivityDetail, error) {
-	visibleGroups, err := s.buildUserVisibleGroups(ctx, userID)
+// GetVisibleActivityDetailForUser 返回单个可见活动详情，包含脱敏参与情况（用量排名含实时排名）；
+// 管理员额外可见具体用量数据，活动结束后附带仅含头像与用户名的获奖名单。
+func (s *ActivityService) GetVisibleActivityDetailForUser(ctx context.Context, userID, activityID int64, isAdmin bool) (*PublicActivityDetail, error) {
+	visibleGroups, err := s.buildVisibleGroupsForRole(ctx, userID, isAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -546,8 +605,13 @@ func (s *ActivityService) GetVisibleActivityDetailForUser(ctx context.Context, u
 		return nil, ErrActivityNotFound
 	}
 
-	winners := make([]PublicActivityWinner, 0)
 	now := time.Now().UTC()
+	participation, partErr := s.loadActivityParticipation(ctx, act, userID, isAdmin, now)
+	if partErr != nil {
+		return nil, partErr
+	}
+
+	winners := make([]PublicActivityWinner, 0)
 	if (act.Status == ActivityStatusSettled || !now.Before(act.EndsAt)) &&
 		(act.Type == ActivityTypeLottery || act.Type == ActivityTypeUsageRanking) {
 		rewards, rewardErr := s.repo.ListRewardsByActivityID(ctx, act.ID)
@@ -564,12 +628,8 @@ func (s *ActivityService) GetVisibleActivityDetailForUser(ctx context.Context, u
 			}
 		}
 		for _, rw := range rewards {
-			displayName := strings.TrimSpace(rw.Username)
-			if displayName == "" {
-				displayName = fmt.Sprintf("用户 #%d", rw.UserID)
-			}
 			winners = append(winners, PublicActivityWinner{
-				Username:  displayName,
+				Username:  formatActivityDisplayName(rw.Username, rw.UserID),
 				AvatarURL: rw.AvatarURL,
 				Rank:      rw.Rank,
 				TierName:  rw.TierName,
@@ -581,5 +641,6 @@ func (s *ActivityService) GetVisibleActivityDetailForUser(ctx context.Context, u
 	return &PublicActivityDetail{
 		PublicActivitySummary: summary,
 		Winners:               winners,
+		Participation:         participation,
 	}, nil
 }

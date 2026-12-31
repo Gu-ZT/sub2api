@@ -107,6 +107,25 @@ export interface PublicActivitySummary {
   settled: boolean
 }
 
+/** 活动详情页中的脱敏参与/实时排名条目；usage_cost 仅对管理员返回。 */
+export interface PublicActivityParticipant {
+  username: string
+  avatar_url: string
+  rank?: number
+  is_current_user?: boolean
+  usage_cost?: number
+}
+
+export interface PublicActivityParticipation {
+  participant_count: number
+  current_user_joined: boolean
+  current_user_rank?: number
+  current_user_usage_cost?: number
+  total_usage_cost?: number
+  participants: PublicActivityParticipant[]
+}
+
 export interface PublicActivityDetail extends PublicActivitySummary {
   winners: PublicActivityWinner[]
+  participation?: PublicActivityParticipation
 }

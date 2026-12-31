@@ -57,7 +57,20 @@ export default {
     podiumBronze: '铜奖',
     quotaUnit: '{count} 名',
     rewardAmount: '${amount}',
-    discountRate: '{rate}x'
+    discountRate: '{rate}x',
+    participationTitle: '参与情况',
+    liveRankingTitle: '参与情况与实时排名',
+    participantCount: '已参与 {count} 人',
+    joined: '你已参与',
+    notJoined: '暂未参与',
+    myRank: '当前第 {rank} 名',
+    totalUsage: '活动总用量 ${amount}',
+    usageAmount: '用量 ${amount}',
+    meTag: '我',
+    refreshParticipation: '刷新',
+    upcomingParticipation: '活动尚未开始，开始后将实时展示参与情况',
+    noParticipants: '当前暂无符合条件的参与用户',
+    truncatedHint: '仅展示前 {shown} 位，共 {total} 人参与'
   },
   card: {
     poolHighlight: '奖池 ${amount} · {count} 名',
@@ -112,12 +125,22 @@ export default {
     },
     actions: {
       edit: '编辑',
+      participation: '参与情况',
       rewards: '中奖记录',
       settle: '立即结算',
       retry: '重试失败',
       enable: '启用',
       disable: '停用',
       delete: '删除'
+    },
+    participation: {
+      title: '参与情况与用量',
+      participantCount: '参与人数',
+      totalUsage: '活动总用量',
+      rank: '排名',
+      user: '用户',
+      usage: '活动用量',
+      empty: '当前暂无符合条件的参与用户'
     },
     rewards: {
       title: '奖励发放明细',

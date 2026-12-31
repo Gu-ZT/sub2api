@@ -166,10 +166,31 @@ type PublicActivitySummary struct {
 	Settled     bool                 `json:"settled"`
 }
 
+// PublicActivityParticipant 表示活动详情页中的脱敏参与/实时排名条目。
+// 严禁包含邮箱与内部用户 ID；UsageCost 仅对管理员返回。
+type PublicActivityParticipant struct {
+	Username      string   `json:"username"`
+	AvatarURL     string   `json:"avatar_url"`
+	Rank          int      `json:"rank,omitempty"`
+	IsCurrentUser bool     `json:"is_current_user,omitempty"`
+	UsageCost     *float64 `json:"usage_cost,omitempty"`
+}
+
+// PublicActivityParticipation 表示活动详情页的参与情况与实时排名汇总。
+type PublicActivityParticipation struct {
+	ParticipantCount     int                         `json:"participant_count"`
+	CurrentUserJoined    bool                        `json:"current_user_joined"`
+	CurrentUserRank      int                         `json:"current_user_rank,omitempty"`
+	CurrentUserUsageCost *float64                    `json:"current_user_usage_cost,omitempty"`
+	TotalUsageCost       *float64                    `json:"total_usage_cost,omitempty"`
+	Participants         []PublicActivityParticipant `json:"participants"`
+}
+
 // PublicActivityDetail 用户活动详情弹窗视图。
 type PublicActivityDetail struct {
 	PublicActivitySummary
-	Winners []PublicActivityWinner `json:"winners"`
+	Winners       []PublicActivityWinner       `json:"winners"`
+	Participation *PublicActivityParticipation `json:"participation,omitempty"`
 }
 
 // ActivityRepository 持久化活动与奖励明细。

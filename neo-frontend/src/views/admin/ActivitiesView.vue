@@ -101,6 +101,13 @@
                 <td class="whitespace-nowrap px-4 py-3 text-right">
                   <div class="inline-flex items-center gap-1.5">
                     <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      @click="openParticipationDialog(act)"
+                    >
+                      {{ t('activity.admin.actions.participation') }}
+                    </button>
+                    <button
                       v-if="act.type !== 'flash_discount'"
                       type="button"
                       class="btn btn-secondary btn-sm"
@@ -438,6 +445,135 @@
       </template>
     </BaseDialog>
 
+    <!-- 参与情况与用量弹窗 -->
+    <BaseDialog
+      :show="participationVisible"
+      :title="participationActivity ? `${t('activity.admin.participation.title')} - ${participationActivity.name}` : t('activity.admin.participation.title')"
+      width="wide"
+      @close="participationVisible = false"
+    >
+      <div v-if="participationLoading" class="flex justify-center py-10">
+        <LoadingSpinner />
+      </div>
+      <div v-else-if="participationData" class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="grid flex-1 grid-cols-2 gap-3 sm:max-w-md">
+            <div class="rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+              <p class="text-xs text-gray-500">{{ t('activity.admin.participation.participantCount') }}</p>
+              <p class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                {{ participationData.participant_count }}
+              </p>
+            </div>
+            <div class="rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+              <p class="text-xs text-gray-500">{{ t('activity.admin.participation.totalUsage') }}</p>
+              <p class="mt-1 text-lg font-semibold text-primary-600 dark:text-primary-400">
+                ${{ (participationData.total_usage_cost ?? 0).toFixed(4) }}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="participationLoading"
+            @click="refreshParticipation"
+          >
+            {{ t('activity.detail.refreshParticipation') }}
+          </button>
+        </div>
+
+        <div
+          v-if="participationData.participants.length === 0"
+          class="py-10 text-center text-sm text-gray-500 dark:text-gray-400"
+        >
+          {{ t('activity.admin.participation.empty') }}
+        </div>
+        <template v-else>
+          <div class="max-h-96 overflow-x-auto overflow-y-auto">
+            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+              <thead class="bg-gray-50 dark:bg-dark-800">
+                <tr>
+                  <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">
+                    {{ t('activity.admin.participation.rank') }}
+                  </th>
+                  <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">
+                    {{ t('activity.admin.participation.user') }}
+                  </th>
+                  <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">
+                    {{ t('activity.admin.participation.usage') }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200 dark:divide-dark-700">
+                <tr
+                  v-for="(p, idx) in participationData.participants"
+                  :key="`${p.rank || idx}-${p.username}-${idx}`"
+                  :class="getParticipationRowClass(idx)"
+                >
+                  <td class="px-3 py-2 text-sm text-gray-900 dark:text-white">
+                    <div class="inline-flex items-center gap-2">
+                      <span
+                        v-if="idx < 3"
+                        :class="[
+                          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                          podiumBadgeClass((idx + 1) as 1 | 2 | 3)
+                        ]"
+                      >
+                        {{ idx + 1 }}
+                      </span>
+                      <span v-else class="inline-block w-5 text-center text-xs text-gray-500">
+                        {{ p.rank || idx + 1 }}
+                      </span>
+                      <span
+                        v-if="idx < 3"
+                        :class="[
+                          'rounded px-1.5 py-0.5 text-[11px] font-semibold',
+                          podiumTagClass((idx + 1) as 1 | 2 | 3)
+                        ]"
+                      >
+                        {{ getPodiumLabel((idx + 1) as 1 | 2 | 3) }}
+                      </span>
+                    </div>
+                  </td>
+                  <td class="px-3 py-2">
+                    <div class="flex items-center gap-2">
+                      <img
+                        v-if="p.avatar_url"
+                        :src="p.avatar_url"
+                        :alt="p.username"
+                        class="h-6 w-6 rounded-full object-cover"
+                      />
+                      <span class="text-sm text-gray-800 dark:text-gray-200">{{ p.username }}</span>
+                    </div>
+                  </td>
+                  <td
+                    :class="[
+                      'px-3 py-2 text-right text-sm font-semibold',
+                      idx < 3
+                        ? podiumAmountClass((idx + 1) as 1 | 2 | 3)
+                        : 'text-gray-700 dark:text-gray-200'
+                    ]"
+                  >
+                    ${{ (p.usage_cost ?? 0).toFixed(4) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p
+            v-if="participationData.participants.length < participationData.participant_count"
+            class="text-center text-xs text-gray-400 dark:text-gray-500"
+          >
+            {{
+              t('activity.detail.truncatedHint', {
+                shown: participationData.participants.length,
+                total: participationData.participant_count
+              })
+            }}
+          </p>
+        </template>
+      </div>
+    </BaseDialog>
+
     <!-- 奖励明细弹窗 -->
     <BaseDialog
       :show="rewardsVisible"
@@ -630,7 +766,8 @@ import type {
   ActivityReward,
   ActivityStatus,
   ActivityType,
-  ActivityWritePayload
+  ActivityWritePayload,
+  PublicActivityParticipation
 } from '@/types/activity'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
@@ -656,6 +793,11 @@ const formVisible = ref(false)
 const editingActivity = ref<Activity | null>(null)
 const bulkMultiplier = ref('0.8')
 const discountMultiplierMap = reactive<Record<number, string>>({})
+
+const participationVisible = ref(false)
+const participationLoading = ref(false)
+const participationActivity = ref<Activity | null>(null)
+const participationData = ref<PublicActivityParticipation | null>(null)
 
 const rewardsVisible = ref(false)
 const rewardsLoading = ref(false)
@@ -1134,6 +1276,39 @@ const confirmSettle = async () => {
     await loadActivities()
   } catch (error: any) {
     appStore.showError(error?.message || t('activity.settleFailed'))
+  }
+}
+
+const getParticipationRowClass = (idx: number): string => {
+  if (idx === 0) {
+    return 'bg-amber-50/70 dark:bg-amber-950/30'
+  }
+  if (idx === 1) {
+    return 'bg-slate-50/90 dark:bg-slate-800/40'
+  }
+  if (idx === 2) {
+    return 'bg-orange-50/60 dark:bg-orange-950/25'
+  }
+  return ''
+}
+
+const openParticipationDialog = async (act: Activity) => {
+  participationActivity.value = act
+  participationVisible.value = true
+  await refreshParticipation()
+}
+
+const refreshParticipation = async () => {
+  if (!participationActivity.value) {
+    return
+  }
+  participationLoading.value = true
+  try {
+    participationData.value = await adminActivityAPI.getParticipation(participationActivity.value.id)
+  } catch (error: any) {
+    appStore.showError(error?.message || t('activity.loadFailed'))
+  } finally {
+    participationLoading.value = false
   }
 }
 

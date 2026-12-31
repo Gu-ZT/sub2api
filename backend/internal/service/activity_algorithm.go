@@ -509,3 +509,104 @@ func ResolveBestDiscountMultiplier(rules []ActiveGroupDiscountRule, groupID int6
 	}
 	return best
 }
+
+func formatActivityDisplayName(username string, userID int64) string {
+	trimmed := strings.TrimSpace(username)
+	if trimmed == "" {
+		return fmt.Sprintf("用户 #%d", userID)
+	}
+	return trimmed
+}
+
+func roundUsageCost(v float64) float64 {
+	return math.Round(v*1e6) / 1e6
+}
+
+// BuildActivityParticipation 构造活动详情页的参与情况与实时排名视图。
+// 普通用户不会收到任何具体用量字段；非排名活动对普通用户按显示名排序以避免隐式泄露消费高低。
+func BuildActivityParticipation(
+	actType string,
+	activeUsers []ActivityActiveUser,
+	currentUserID int64,
+	isAdmin bool,
+	limit int,
+) *PublicActivityParticipation {
+	out := &PublicActivityParticipation{
+		ParticipantCount: len(activeUsers),
+		Participants:     make([]PublicActivityParticipant, 0),
+	}
+	if len(activeUsers) == 0 {
+		if isAdmin {
+			zero := 0.0
+			out.TotalUsageCost = &zero
+		}
+		return out
+	}
+
+	byUsage := make([]ActivityActiveUser, len(activeUsers))
+	copy(byUsage, activeUsers)
+	sort.SliceStable(byUsage, func(i, j int) bool {
+		if byUsage[i].UsageCost != byUsage[j].UsageCost {
+			return byUsage[i].UsageCost > byUsage[j].UsageCost
+		}
+		return byUsage[i].UserID < byUsage[j].UserID
+	})
+
+	totalUsage := 0.0
+	for i, u := range byUsage {
+		totalUsage += u.UsageCost
+		if currentUserID > 0 && u.UserID == currentUserID {
+			out.CurrentUserJoined = true
+			if actType == ActivityTypeUsageRanking {
+				out.CurrentUserRank = i + 1
+			}
+			if isAdmin {
+				cost := roundUsageCost(u.UsageCost)
+				out.CurrentUserUsageCost = &cost
+			}
+		}
+	}
+	if isAdmin {
+		total := roundUsageCost(totalUsage)
+		out.TotalUsageCost = &total
+	}
+
+	ordered := byUsage
+	if actType != ActivityTypeUsageRanking && !isAdmin {
+		// 非用量排名活动向普通用户展示时按显示名升序，避免通过顺序泄露消费高低。
+		ordered = make([]ActivityActiveUser, len(byUsage))
+		copy(ordered, byUsage)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			ni := strings.ToLower(formatActivityDisplayName(ordered[i].Username, ordered[i].UserID))
+			nj := strings.ToLower(formatActivityDisplayName(ordered[j].Username, ordered[j].UserID))
+			if ni != nj {
+				return ni < nj
+			}
+			return ordered[i].UserID < ordered[j].UserID
+		})
+	}
+
+	shown := len(ordered)
+	if limit > 0 && shown > limit {
+		shown = limit
+	}
+	participants := make([]PublicActivityParticipant, 0, shown)
+	for i := 0; i < shown; i++ {
+		u := ordered[i]
+		item := PublicActivityParticipant{
+			Username:      formatActivityDisplayName(u.Username, u.UserID),
+			AvatarURL:     u.AvatarURL,
+			IsCurrentUser: currentUserID > 0 && u.UserID == currentUserID,
+		}
+		if actType == ActivityTypeUsageRanking {
+			item.Rank = i + 1
+		}
+		if isAdmin {
+			cost := roundUsageCost(u.UsageCost)
+			item.UsageCost = &cost
+		}
+		participants = append(participants, item)
+	}
+	out.Participants = participants
+	return out
+}
