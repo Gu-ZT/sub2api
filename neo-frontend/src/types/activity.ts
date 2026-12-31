@@ -19,6 +19,8 @@ export interface ActivityConfig {
   lottery_mode?: ActivityLotteryMode
   winner_count?: number
   total_amount?: number
+  fluctuation?: number
+  min_amount?: number
   fixed_amount?: number
   prize_tiers?: ActivityPrizeTier[]
   group_discounts?: ActivityGroupDiscount[]

@@ -299,16 +299,30 @@
           </div>
           <div v-else class="space-y-2">
             <div
-              v-for="(winner, idx) in activeDetail.winners"
+              v-for="(winner, idx) in displayedWinners"
               :key="`${winner.rank}-${winner.username}-${idx}`"
-              class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 px-3 py-2.5 dark:border-dark-600"
+              :class="[
+                'flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors',
+                getWinnerCardClass(winner, idx)
+              ]"
             >
               <div class="flex min-w-0 items-center gap-3">
+                <span
+                  :class="[
+                    'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                    getWinnerRankBadgeClass(winner, idx)
+                  ]"
+                >
+                  {{ getDisplayRank(winner, idx) }}
+                </span>
                 <img
                   v-if="winner.avatar_url"
                   :src="winner.avatar_url"
                   :alt="winner.username"
-                  class="h-8 w-8 shrink-0 rounded-full object-cover"
+                  :class="[
+                    'h-8 w-8 shrink-0 rounded-full object-cover',
+                    getWinnerAvatarRingClass(winner, idx)
+                  ]"
                 />
                 <div
                   v-else
@@ -317,15 +331,36 @@
                   {{ getInitial(winner.username) }}
                 </div>
                 <div class="min-w-0">
-                  <p class="truncate text-sm font-medium text-gray-900 dark:text-white">
-                    {{ winner.username }}
-                  </p>
+                  <div class="flex items-center gap-1.5">
+                    <p class="truncate text-sm font-medium text-gray-900 dark:text-white">
+                      {{ winner.username }}
+                    </p>
+                    <span
+                      v-if="getWinnerPodiumRank(winner, idx)"
+                      :class="[
+                        'shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold',
+                        podiumTagClass(getWinnerPodiumRank(winner, idx)!)
+                      ]"
+                    >
+                      {{ getPodiumLabel(getWinnerPodiumRank(winner, idx)!) }}
+                    </span>
+                  </div>
                   <p class="text-xs text-gray-500 dark:text-gray-400">
-                    {{ winner.tier_name || t('activity.detail.winnerRank', { rank: winner.rank || idx + 1 }) }}
+                    {{
+                      winner.tier_name ||
+                      t('activity.detail.winnerRank', { rank: getDisplayRank(winner, idx) })
+                    }}
                   </p>
                 </div>
               </div>
-              <span class="shrink-0 text-sm font-semibold text-green-600 dark:text-green-400">
+              <span
+                :class="[
+                  'shrink-0 text-sm font-semibold',
+                  getWinnerPodiumRank(winner, idx)
+                    ? podiumAmountClass(getWinnerPodiumRank(winner, idx)!)
+                    : 'text-green-600 dark:text-green-400'
+                ]"
+              >
                 +{{ t('activity.detail.rewardAmount', { amount: formatAmount(winner.amount) }) }}
               </span>
             </div>
@@ -348,7 +383,12 @@ import {
   getActivityTimeProgress,
   type ActivityPhase
 } from '@/utils/activityProgress'
-import type { ActivityType, PublicActivityDetail, PublicActivitySummary } from '@/types/activity'
+import type {
+  ActivityType,
+  PublicActivityDetail,
+  PublicActivitySummary,
+  PublicActivityWinner
+} from '@/types/activity'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -492,6 +532,116 @@ const progressBarClass = (phase: ActivityPhase): string => {
 const getInitial = (name: string): string => {
   const trimmed = name.trim()
   return trimmed ? trimmed.charAt(0).toUpperCase() : '?'
+}
+
+const isRandomPoolDetail = computed(
+  () =>
+    activeDetail.value?.type === 'lottery' &&
+    activeDetail.value?.config.lottery_mode === 'random_pool'
+)
+
+const displayedWinners = computed<PublicActivityWinner[]>(() => {
+  const winners = activeDetail.value?.winners || []
+  if (!isRandomPoolDetail.value) {
+    return winners
+  }
+  return [...winners].sort((a, b) => b.amount - a.amount)
+})
+
+const getDisplayRank = (winner: PublicActivityWinner, idx: number): number => {
+  if (isRandomPoolDetail.value) {
+    return idx + 1
+  }
+  return winner.rank || idx + 1
+}
+
+const getWinnerPodiumRank = (winner: PublicActivityWinner, idx: number): 1 | 2 | 3 | null => {
+  if (!activeDetail.value) {
+    return null
+  }
+  if (
+    activeDetail.value.type === 'lottery' &&
+    activeDetail.value.config.lottery_mode === 'fixed_amount'
+  ) {
+    return null
+  }
+  const rank = getDisplayRank(winner, idx)
+  if (rank === 1 || rank === 2 || rank === 3) {
+    return rank
+  }
+  return null
+}
+
+const getPodiumLabel = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return t('activity.detail.podiumGold')
+  }
+  if (rank === 2) {
+    return t('activity.detail.podiumSilver')
+  }
+  return t('activity.detail.podiumBronze')
+}
+
+const getWinnerCardClass = (winner: PublicActivityWinner, idx: number): string => {
+  const rank = getWinnerPodiumRank(winner, idx)
+  if (rank === 1) {
+    return 'border-amber-300 bg-gradient-to-r from-amber-50/90 to-yellow-50/40 dark:border-amber-500/50 dark:from-amber-950/40 dark:to-amber-900/10'
+  }
+  if (rank === 2) {
+    return 'border-slate-300 bg-gradient-to-r from-slate-100/90 to-gray-50/40 dark:border-slate-400/50 dark:from-slate-800/70 dark:to-slate-900/20'
+  }
+  if (rank === 3) {
+    return 'border-orange-300 bg-gradient-to-r from-orange-50/90 to-amber-50/30 dark:border-orange-500/50 dark:from-orange-950/40 dark:to-orange-900/10'
+  }
+  return 'border-gray-200 dark:border-dark-600'
+}
+
+const getWinnerRankBadgeClass = (winner: PublicActivityWinner, idx: number): string => {
+  const rank = getWinnerPodiumRank(winner, idx)
+  if (rank === 1) {
+    return 'bg-amber-400 text-amber-950 shadow-sm dark:bg-amber-500 dark:text-amber-950'
+  }
+  if (rank === 2) {
+    return 'bg-slate-300 text-slate-900 shadow-sm dark:bg-slate-400 dark:text-slate-950'
+  }
+  if (rank === 3) {
+    return 'bg-orange-400 text-orange-950 shadow-sm dark:bg-orange-500 dark:text-orange-950'
+  }
+  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+}
+
+const getWinnerAvatarRingClass = (winner: PublicActivityWinner, idx: number): string => {
+  const rank = getWinnerPodiumRank(winner, idx)
+  if (rank === 1) {
+    return 'ring-2 ring-amber-400 dark:ring-amber-500'
+  }
+  if (rank === 2) {
+    return 'ring-2 ring-slate-300 dark:ring-slate-400'
+  }
+  if (rank === 3) {
+    return 'ring-2 ring-orange-400 dark:ring-orange-500'
+  }
+  return ''
+}
+
+const podiumTagClass = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+  }
+  if (rank === 2) {
+    return 'bg-slate-200 text-slate-700 dark:bg-slate-500/25 dark:text-slate-200'
+  }
+  return 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+}
+
+const podiumAmountClass = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return 'text-amber-600 dark:text-amber-400'
+  }
+  if (rank === 2) {
+    return 'text-slate-600 dark:text-slate-300'
+  }
+  return 'text-orange-600 dark:text-orange-400'
 }
 
 const loadActivities = async () => {

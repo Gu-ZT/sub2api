@@ -22,6 +22,11 @@ const (
 	ActivityRewardStatusPending = "pending"
 	ActivityRewardStatusPaid    = "paid"
 	ActivityRewardStatusFailed  = "failed"
+
+	// DefaultRandomPoolFluctuation 拼手气默认波动系数，对应每人比例 0.5/n ~ 1.5/n。
+	DefaultRandomPoolFluctuation = 0.5
+	// DefaultRandomPoolMinAmount 拼手气默认最小包金额（$）。
+	DefaultRandomPoolMinAmount = 0.01
 )
 
 // ActivityPrizeTier 定义一/二/三+等奖等级配置。
@@ -43,6 +48,8 @@ type ActivityConfig struct {
 	LotteryMode    string                  `json:"lottery_mode,omitempty"`
 	WinnerCount    int                     `json:"winner_count,omitempty"`
 	TotalAmount    float64                 `json:"total_amount,omitempty"`
+	Fluctuation    *float64                `json:"fluctuation,omitempty"`
+	MinAmount      float64                 `json:"min_amount,omitempty"`
 	FixedAmount    float64                 `json:"fixed_amount,omitempty"`
 	PrizeTiers     []ActivityPrizeTier     `json:"prize_tiers,omitempty"`
 	GroupDiscounts []ActivityGroupDiscount `json:"group_discounts,omitempty"`

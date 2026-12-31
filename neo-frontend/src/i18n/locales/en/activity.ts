@@ -52,6 +52,9 @@ export default {
     discountHint: 'The following groups receive a temporary billing multiplier (multiplied onto effective rate):',
     winners: 'Winners',
     winnerRank: 'Rank #{rank}',
+    podiumGold: 'Gold',
+    podiumSilver: 'Silver',
+    podiumBronze: 'Bronze',
     quotaUnit: '{count} winner(s)',
     rewardAmount: '${amount}',
     discountRate: '{rate}x'
@@ -87,6 +90,9 @@ export default {
       lotteryMode: 'Draw Mode',
       winnerCount: 'Winner Count',
       totalAmount: 'Total Pool ($)',
+      fluctuation: 'Fluctuation (x)',
+      minAmount: 'Minimum Reward ($)',
+      fluctuationHint: 'Must satisfy 0 ≤ x < 1 (stored in basis points). Bounds dynamically respect remaining average and minimum reward.',
       fixedAmount: 'Amount per Winner ($)',
       prizeTiers: 'Prize Tiers',
       tierName: 'Tier Name',
@@ -141,6 +147,8 @@ export default {
     validationName: 'Please enter an activity name',
     validationTime: 'End time must be after start time',
     validationGroups: 'Please select at least one group',
+    validationFluctuation: 'Fluctuation x must be >= 0 and < 1',
+    validationMinAmount: 'Minimum reward must be >= $0.01 and min_amount × winners <= total pool',
     validationDiscount: 'Please enter a multiplier > 0 for every selected group'
   },
   loadFailed: 'Failed to load activities',

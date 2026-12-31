@@ -10,37 +10,143 @@ import (
 
 func TestSplitRandomPool(t *testing.T) {
 	t.Run("single winner receives full pool", func(t *testing.T) {
-		got := SplitRandomPool(123.45, 1, func() float64 { return 0.3 })
+		got := SplitRandomPool(123.45, 1, 0.5, 0.01, func() float64 { return 0.3 })
 		require.Equal(t, []float64{123.45}, got)
 	})
 
-	t.Run("multiple winners follow 25%-60% remaining rule and conserve total", func(t *testing.T) {
-		samples := []float64{0, 0.5, 1, 0.25}
-		idx := 0
-		got := SplitRandomPool(100, 4, func() float64 {
-			v := samples[idx%len(samples)]
-			idx++
-			return v
-		})
-		require.Len(t, got, 4)
-
-		remaining := 100.0
+	t.Run("zero fluctuation splits evenly within one cent", func(t *testing.T) {
+		got := SplitRandomPool(1.00, 3, 0, 0.01, func() float64 { return 0 })
+		require.Len(t, got, 3)
 		sum := 0.0
-		for i := 0; i < len(got); i++ {
-			require.Greater(t, got[i], 0.0)
-			if i < len(got)-1 {
-				require.GreaterOrEqual(t, got[i], math.Round(remaining*0.25*100)/100-0.01)
-				require.LessOrEqual(t, got[i], math.Round(remaining*0.60*100)/100+0.01)
-			}
-			remaining = math.Round((remaining-got[i])*100) / 100
-			sum += got[i]
+		for _, v := range got {
+			require.InDelta(t, 0.33, v, 0.021)
+			sum += v
 		}
-		require.InDelta(t, 100, sum, 0.0001)
+		require.InDelta(t, 1.00, sum, 0.0001)
+	})
+
+	t.Run("each step matches basis-point integer bounds and conserves total", func(t *testing.T) {
+		patterns := []struct {
+			name string
+			fn   func(int) float64
+		}{
+			{name: "all_low", fn: func(int) float64 { return 0 }},
+			{name: "all_high", fn: func(int) float64 { return 1 }},
+			{
+				name: "mixed",
+				fn: func(i int) float64 {
+					samples := []float64{0, 0.5, 1, 0.25, 0.8}
+					return samples[i%len(samples)]
+				},
+			},
+		}
+		cases := []struct {
+			total       float64
+			count       int
+			fluctuation float64
+			minAmount   float64
+		}{
+			{total: 100, count: 5, fluctuation: 0.2, minAmount: 0.01},
+			{total: 100, count: 5, fluctuation: 0.5, minAmount: 5},
+			{total: 100, count: 5, fluctuation: 0.9, minAmount: 10},
+		}
+		for _, tc := range cases {
+			xInt := int64(math.Round(tc.fluctuation * 10000))
+			y := int64(math.Round(tc.minAmount * 100))
+			for _, p := range patterns {
+				idx := 0
+				got := SplitRandomPool(tc.total, tc.count, tc.fluctuation, tc.minAmount, func() float64 {
+					v := p.fn(idx)
+					idx++
+					return v
+				})
+				require.Len(t, got, tc.count)
+
+				remaining := int64(math.Round(tc.total * 100))
+				for i := 0; i < tc.count; i++ {
+					pick := int64(math.Round(got[i] * 100))
+					if i < tc.count-1 {
+						n := int64(tc.count - i)
+						low := (10000 - xInt) * remaining / (10000 * n)
+						if y > low {
+							low = y
+						}
+						high := (10000 + xInt) * remaining / (10000 * n)
+						maxAllowed := remaining - (n-1)*y
+						if maxAllowed < high {
+							high = maxAllowed
+						}
+						if low > high {
+							low = high
+						}
+						require.GreaterOrEqual(t, pick, low, "tc=%+v pattern=%s step=%d", tc, p.name, i)
+						require.LessOrEqual(t, pick, high, "tc=%+v pattern=%s step=%d", tc, p.name, i)
+					} else {
+						require.Equal(t, remaining, pick, "tc=%+v pattern=%s last step", tc, p.name)
+						require.GreaterOrEqual(t, pick, y, "tc=%+v pattern=%s last >= min", tc, p.name)
+					}
+					remaining -= pick
+				}
+				require.Equal(t, int64(0), remaining)
+			}
+		}
 	})
 
 	t.Run("tiny pool guarantees every winner gets at least 0.01", func(t *testing.T) {
-		got := SplitRandomPool(0.03, 3, func() float64 { return 1 })
+		got := SplitRandomPool(0.03, 3, 0.9, 0.01, func() float64 { return 1 })
 		require.Equal(t, []float64{0.01, 0.01, 0.01}, got)
+	})
+}
+
+func TestValidateAndNormalizeActivityInput_Fluctuation(t *testing.T) {
+	baseStarts := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	baseEnds := baseStarts.Add(2 * time.Hour)
+	makeInput := func(fluctuation *float64, minAmount float64) *ActivityWriteInput {
+		return &ActivityWriteInput{
+			Name:     "拼手气活动",
+			Type:     ActivityTypeLottery,
+			GroupIDs: []int64{1},
+			StartsAt: baseStarts,
+			EndsAt:   baseEnds,
+			Config: ActivityConfig{
+				LotteryMode: LotteryModeRandomPool,
+				WinnerCount: 5,
+				TotalAmount: 100,
+				Fluctuation: fluctuation,
+				MinAmount:   minAmount,
+			},
+		}
+	}
+
+	t.Run("nil defaults to DefaultRandomPoolFluctuation and DefaultRandomPoolMinAmount", func(t *testing.T) {
+		out, err := ValidateAndNormalizeActivityInput(makeInput(nil, 0))
+		require.NoError(t, err)
+		require.NotNil(t, out.Config.Fluctuation)
+		require.Equal(t, DefaultRandomPoolFluctuation, *out.Config.Fluctuation)
+		require.Equal(t, DefaultRandomPoolMinAmount, out.Config.MinAmount)
+	})
+
+	for _, valid := range []float64{0, 0.5, 0.9999} {
+		v := valid
+		out, err := ValidateAndNormalizeActivityInput(makeInput(&v, 5))
+		require.NoError(t, err)
+		require.NotNil(t, out.Config.Fluctuation)
+		require.Equal(t, valid, *out.Config.Fluctuation)
+		require.Equal(t, float64(5), out.Config.MinAmount)
+	}
+
+	for _, invalid := range []float64{-0.1, 0.99999, 1.0, 1.5} {
+		v := invalid
+		_, err := ValidateAndNormalizeActivityInput(makeInput(&v, 0.01))
+		require.Error(t, err)
+	}
+
+	t.Run("rejects min_amount exceeding fair capacity or negative", func(t *testing.T) {
+		v := 0.5
+		_, err := ValidateAndNormalizeActivityInput(makeInput(&v, 20.01))
+		require.Error(t, err)
+		_, err = ValidateAndNormalizeActivityInput(makeInput(&v, -1))
+		require.Error(t, err)
 	})
 }
 
@@ -56,16 +162,32 @@ func TestComputeLotteryRewards(t *testing.T) {
 		return out
 	}
 
-	t.Run("random_pool caps winners by active user count", func(t *testing.T) {
+	t.Run("random_pool caps winners by active user count and sorts descending", func(t *testing.T) {
+		fluctuation := 0.8
+		samples := []float64{0.1, 0.9, 0.3}
+		idx := 0
 		got := ComputeLotteryRewards(
-			ActivityConfig{LotteryMode: LotteryModeRandomPool, WinnerCount: 5, TotalAmount: 60},
+			ActivityConfig{
+				LotteryMode: LotteryModeRandomPool,
+				WinnerCount: 5,
+				TotalAmount: 60,
+				Fluctuation: &fluctuation,
+			},
 			users,
-			func() float64 { return 0.5 },
+			func() float64 {
+				v := samples[idx%len(samples)]
+				idx++
+				return v
+			},
 			identityShuffle,
 		)
 		require.Len(t, got, 3)
 		total := 0.0
-		for _, r := range got {
+		for i, r := range got {
+			require.Equal(t, i+1, r.Rank)
+			if i > 0 {
+				require.GreaterOrEqual(t, got[i-1].Amount, r.Amount)
+			}
 			total += r.Amount
 		}
 		require.InDelta(t, 60, total, 0.0001)

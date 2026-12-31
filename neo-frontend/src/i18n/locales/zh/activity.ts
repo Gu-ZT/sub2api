@@ -52,6 +52,9 @@ export default {
     discountHint: '活动期间以下分组按限时倍率计费（与当前生效倍率叠加生效）：',
     winners: '获奖名单',
     winnerRank: '第 {rank} 名',
+    podiumGold: '金奖',
+    podiumSilver: '银奖',
+    podiumBronze: '铜奖',
     quotaUnit: '{count} 名',
     rewardAmount: '${amount}',
     discountRate: '{rate}x'
@@ -87,6 +90,9 @@ export default {
       lotteryMode: '抽奖方式',
       winnerCount: '获奖人数',
       totalAmount: '总奖池金额 ($)',
+      fluctuation: '波动系数 (x)',
+      minAmount: '最小包金额 ($)',
+      fluctuationHint: '波动系数需满足 0 ≤ x < 1（按万分比计算），单包范围结合剩余均值与最小包保底动态收敛。',
       fixedAmount: '每人奖励金额 ($)',
       prizeTiers: '奖项等级',
       tierName: '等级名称',
@@ -141,6 +147,8 @@ export default {
     validationName: '请输入活动名称',
     validationTime: '结束时间必须晚于开始时间',
     validationGroups: '请至少选择一个分组',
+    validationFluctuation: '波动系数 x 必须大于等于 0 且小于 1',
+    validationMinAmount: '最小包金额需 ≥ $0.01 且 最小包 × 获奖人数 ≤ 总奖池',
     validationDiscount: '请为选中的分组填写大于 0 的倍率'
   },
   loadFailed: '加载活动失败',

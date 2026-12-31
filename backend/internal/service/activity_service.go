@@ -223,10 +223,24 @@ func (s *ActivityService) DeleteActivity(ctx context.Context, id int64) error {
 
 // ListActivityRewards 返回管理端奖励发放明细。
 func (s *ActivityService) ListActivityRewards(ctx context.Context, activityID int64) ([]ActivityReward, error) {
-	if _, err := s.repo.GetByID(ctx, activityID); err != nil {
+	act, err := s.repo.GetByID(ctx, activityID)
+	if err != nil {
 		return nil, err
 	}
-	return s.repo.ListRewardsByActivityID(ctx, activityID)
+	rewards, err := s.repo.ListRewardsByActivityID(ctx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	if act.Type == ActivityTypeLottery && act.Config.LotteryMode == LotteryModeRandomPool {
+		// 兼容历史已结算记录，保证拼手气结果始终按获得金额降序并重排名次。
+		sort.SliceStable(rewards, func(i, j int) bool {
+			return rewards[i].Amount > rewards[j].Amount
+		})
+		for i := range rewards {
+			rewards[i].Rank = i + 1
+		}
+	}
+	return rewards, nil
 }
 
 // ProcessDueActivities 扫描所有已到期且未结算的活动并逐一执行结算与发奖。
@@ -539,6 +553,15 @@ func (s *ActivityService) GetVisibleActivityDetailForUser(ctx context.Context, u
 		rewards, rewardErr := s.repo.ListRewardsByActivityID(ctx, act.ID)
 		if rewardErr != nil {
 			return nil, rewardErr
+		}
+		if act.Type == ActivityTypeLottery && act.Config.LotteryMode == LotteryModeRandomPool {
+			// 兼容历史已结算记录，保证拼手气获奖名单按获得金额降序并重排名次。
+			sort.SliceStable(rewards, func(i, j int) bool {
+				return rewards[i].Amount > rewards[j].Amount
+			})
+			for i := range rewards {
+				rewards[i].Rank = i + 1
+			}
 		}
 		for _, rw := range rewards {
 			displayName := strings.TrimSpace(rw.Username)

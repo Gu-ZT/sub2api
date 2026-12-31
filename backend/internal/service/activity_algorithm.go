@@ -109,10 +109,38 @@ func ValidateAndNormalizeActivityInput(in *ActivityWriteInput) (*ActivityWriteIn
 			if math.IsNaN(in.Config.TotalAmount) || math.IsInf(in.Config.TotalAmount, 0) || totalCents < float64(in.Config.WinnerCount) {
 				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "total_amount must allow at least 0.01 per winner")
 			}
+			fluctuation := DefaultRandomPoolFluctuation
+			if in.Config.Fluctuation != nil {
+				fluctuation = *in.Config.Fluctuation
+			}
+			if math.IsNaN(fluctuation) || math.IsInf(fluctuation, 0) || fluctuation < 0 || fluctuation >= 1 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "fluctuation must be >= 0 and < 1")
+			}
+			xInt := int64(math.Round(fluctuation * 10000))
+			if xInt >= 10000 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "fluctuation must be < 1 (max 0.9999)")
+			}
+			minAmount := in.Config.MinAmount
+			if math.IsNaN(minAmount) || math.IsInf(minAmount, 0) || minAmount < 0 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "min_amount must be >= 0")
+			}
+			if minAmount == 0 {
+				minAmount = DefaultRandomPoolMinAmount
+			}
+			minCents := int64(math.Round(minAmount * 100))
+			if minCents < 1 {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "min_amount must be >= 0.01")
+			}
+			if minCents*int64(in.Config.WinnerCount) > int64(totalCents) {
+				return nil, infraerrors.BadRequest("INVALID_ACTIVITY", "min_amount * winner_count must be <= total_amount")
+			}
+			normalizedFluctuation := float64(xInt) / 10000
 			out.Config = ActivityConfig{
 				LotteryMode: mode,
 				WinnerCount: in.Config.WinnerCount,
 				TotalAmount: roundToCentsFloat(in.Config.TotalAmount),
+				Fluctuation: &normalizedFluctuation,
+				MinAmount:   float64(minCents) / 100,
 			}
 		case LotteryModeFixedAmount:
 			if in.Config.WinnerCount < 1 {
@@ -221,9 +249,14 @@ func cryptoShuffleUsers(users []ActivityActiveUser) []ActivityActiveUser {
 	return copied
 }
 
-// SplitRandomPool 按顺序从剩余金额的 25%~60% 区间随机分配，最后一人拿走剩余全部。
-// 内部以整数分（cent）运算以保证总金额严格守恒且每位获奖者至少获得 0.01。
-func SplitRandomPool(totalAmount float64, count int, nextFloat func() float64) []float64 {
+// SplitRandomPool 按剩余总金额 M、剩余数量 n、波动系数万分比 x_int（0 <= x_int < 10000）与最小包 y 进行分配。
+// 每步严格按整数分计算：
+//
+//	low  = max(y, (10000 - x_int) * M // (10000 * n))
+//	high = min((10000 + x_int) * M // (10000 * n), M - (n - 1) * y)
+//
+// 最后一人拿完剩余全部，保证总额严格守恒。
+func SplitRandomPool(totalAmount float64, count int, fluctuation float64, minAmount float64, nextFloat func() float64) []float64 {
 	if count <= 0 || totalAmount <= 0 || math.IsNaN(totalAmount) || math.IsInf(totalAmount, 0) {
 		return nil
 	}
@@ -234,6 +267,26 @@ func SplitRandomPool(totalAmount float64, count int, nextFloat func() float64) [
 	if count == 1 {
 		return []float64{float64(totalCents) / 100}
 	}
+	if math.IsNaN(fluctuation) || math.IsInf(fluctuation, 0) {
+		fluctuation = DefaultRandomPoolFluctuation
+	}
+	xInt := int64(math.Round(fluctuation * 10000))
+	if xInt < 0 {
+		xInt = 0
+	}
+	if xInt >= 10000 {
+		xInt = 9999
+	}
+	if math.IsNaN(minAmount) || math.IsInf(minAmount, 0) || minAmount <= 0 {
+		minAmount = DefaultRandomPoolMinAmount
+	}
+	minCents := int64(math.Round(minAmount * 100))
+	if minCents < 1 {
+		minCents = 1
+	}
+	if minCents*int64(count) > totalCents {
+		minCents = totalCents / int64(count)
+	}
 	if nextFloat == nil {
 		nextFloat = cryptoRandFloat64
 	}
@@ -241,22 +294,20 @@ func SplitRandomPool(totalAmount float64, count int, nextFloat func() float64) [
 	result := make([]float64, count)
 	remaining := totalCents
 	for i := 0; i < count-1; i++ {
-		leftOthers := int64(count - 1 - i)
-		minAmt := int64(math.Round(float64(remaining) * 0.25))
-		maxAmt := int64(math.Round(float64(remaining) * 0.60))
-		if minAmt < 1 {
-			minAmt = 1
+		n := int64(count - i)
+		M := remaining
+
+		low := (10000 - xInt) * M / (10000 * n)
+		if minCents > low {
+			low = minCents
 		}
-		// 若剩余金额需要为后续每个人保留至少 1 分，则收敛上限。
-		maxAllowed := remaining - leftOthers
-		if maxAllowed < 1 {
-			maxAllowed = 1
+		high := (10000 + xInt) * M / (10000 * n)
+		maxAllowed := M - (n-1)*minCents
+		if maxAllowed < high {
+			high = maxAllowed
 		}
-		if maxAmt > maxAllowed {
-			maxAmt = maxAllowed
-		}
-		if minAmt > maxAmt {
-			minAmt = maxAmt
+		if low > high {
+			low = high
 		}
 
 		r := nextFloat()
@@ -266,12 +317,12 @@ func SplitRandomPool(totalAmount float64, count int, nextFloat func() float64) [
 		if r > 1 {
 			r = 1
 		}
-		pick := minAmt + int64(math.Round(float64(maxAmt-minAmt)*r))
-		if pick < 1 {
-			pick = 1
+		pick := low + int64(math.Floor(float64(high-low+1)*r))
+		if pick < low {
+			pick = low
 		}
-		if pick > maxAllowed {
-			pick = maxAllowed
+		if pick > high {
+			pick = high
 		}
 		result[i] = float64(pick) / 100
 		remaining -= pick
@@ -304,7 +355,15 @@ func ComputeLotteryRewards(
 		if n > len(pool) {
 			n = len(pool)
 		}
-		amounts := SplitRandomPool(cfg.TotalAmount, n, randFloat)
+		fluctuation := DefaultRandomPoolFluctuation
+		if cfg.Fluctuation != nil {
+			fluctuation = *cfg.Fluctuation
+		}
+		minAmount := cfg.MinAmount
+		if minAmount <= 0 {
+			minAmount = DefaultRandomPoolMinAmount
+		}
+		amounts := SplitRandomPool(cfg.TotalAmount, n, fluctuation, minAmount, randFloat)
 		rewards := make([]ActivityReward, 0, len(amounts))
 		for i, amount := range amounts {
 			u := pool[i]
@@ -312,11 +371,16 @@ func ComputeLotteryRewards(
 				UserID:    u.UserID,
 				Username:  u.Username,
 				AvatarURL: u.AvatarURL,
-				Rank:      i + 1,
 				Amount:    amount,
 				UsageCost: u.UsageCost,
 				Status:    ActivityRewardStatusPending,
 			})
+		}
+		sort.SliceStable(rewards, func(i, j int) bool {
+			return rewards[i].Amount > rewards[j].Amount
+		})
+		for i := range rewards {
+			rewards[i].Rank = i + 1
 		}
 		return rewards
 

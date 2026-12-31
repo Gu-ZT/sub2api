@@ -239,15 +239,41 @@
               />
             </div>
 
-            <div v-if="form.lottery_mode === 'random_pool'" class="grid gap-4 md:grid-cols-2">
-              <div>
-                <label class="input-label">{{ t('activity.admin.form.winnerCount') }}</label>
-                <input v-model.number="form.winner_count" type="number" min="1" step="1" class="input" />
+            <div v-if="form.lottery_mode === 'random_pool'" class="space-y-2">
+              <div class="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label class="input-label">{{ t('activity.admin.form.winnerCount') }}</label>
+                  <input v-model.number="form.winner_count" type="number" min="1" step="1" class="input" />
+                </div>
+                <div>
+                  <label class="input-label">{{ t('activity.admin.form.totalAmount') }}</label>
+                  <input v-model.number="form.total_amount" type="number" min="0.01" step="0.01" class="input" />
+                </div>
+                <div>
+                  <label class="input-label">{{ t('activity.admin.form.fluctuation') }}</label>
+                  <input
+                    v-model.number="form.fluctuation"
+                    type="number"
+                    min="0"
+                    max="0.9999"
+                    step="any"
+                    class="input"
+                  />
+                </div>
+                <div>
+                  <label class="input-label">{{ t('activity.admin.form.minAmount') }}</label>
+                  <input
+                    v-model.number="form.min_amount"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    class="input"
+                  />
+                </div>
               </div>
-              <div>
-                <label class="input-label">{{ t('activity.admin.form.totalAmount') }}</label>
-                <input v-model.number="form.total_amount" type="number" min="0.01" step="0.01" class="input" />
-              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('activity.admin.form.fluctuationHint') }}
+              </p>
             </div>
 
             <div v-else-if="form.lottery_mode === 'fixed_amount'" class="grid gap-4 md:grid-cols-2">
@@ -481,9 +507,34 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-200 dark:divide-dark-700">
-              <tr v-for="rw in rewards" :key="rw.id">
+              <tr
+                v-for="(rw, idx) in displayedRewards"
+                :key="rw.id"
+                :class="getRewardRowClass(rw, idx)"
+              >
                 <td class="px-3 py-2 text-sm text-gray-900 dark:text-white">
-                  {{ rw.tier_name || t('activity.detail.winnerRank', { rank: rw.rank }) }}
+                  <div class="inline-flex items-center gap-2">
+                    <span
+                      v-if="getRewardPodiumRank(rw, idx)"
+                      :class="['inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold', podiumBadgeClass(getRewardPodiumRank(rw, idx)!)]"
+                    >
+                      {{ getRewardPodiumRank(rw, idx) }}
+                    </span>
+                    <span class="font-medium">
+                      {{
+                        rw.tier_name ||
+                        t('activity.detail.winnerRank', {
+                          rank: isRandomPoolRewards ? idx + 1 : rw.rank
+                        })
+                      }}
+                    </span>
+                    <span
+                      v-if="getRewardPodiumRank(rw, idx)"
+                      :class="['rounded px-1.5 py-0.5 text-[11px] font-semibold', podiumTagClass(getRewardPodiumRank(rw, idx)!)]"
+                    >
+                      {{ getPodiumLabel(getRewardPodiumRank(rw, idx)!) }}
+                    </span>
+                  </div>
                 </td>
                 <td class="px-3 py-2">
                   <div class="flex items-center gap-2">
@@ -501,7 +552,14 @@
                 <td class="px-3 py-2 text-right text-sm text-gray-600 dark:text-gray-300">
                   ${{ rw.usage_cost.toFixed(4) }}
                 </td>
-                <td class="px-3 py-2 text-right text-sm font-semibold text-green-600 dark:text-green-400">
+                <td
+                  :class="[
+                    'px-3 py-2 text-right text-sm font-semibold',
+                    getRewardPodiumRank(rw, idx)
+                      ? podiumAmountClass(getRewardPodiumRank(rw, idx)!)
+                      : 'text-green-600 dark:text-green-400'
+                  ]"
+                >
                   ${{ rw.amount.toFixed(2) }}
                 </td>
                 <td class="px-3 py-2">
@@ -631,6 +689,8 @@ const form = reactive({
   lottery_mode: 'random_pool' as ActivityLotteryMode,
   winner_count: 5,
   total_amount: 100,
+  fluctuation: 0.5,
+  min_amount: 0.01,
   fixed_amount: 20,
   prize_tiers: defaultTiers()
 })
@@ -640,6 +700,90 @@ const isEditingSettled = computed(
 )
 
 const hasFailedRewards = computed(() => rewards.value.some((rw) => rw.status === 'failed'))
+
+const isRandomPoolRewards = computed(
+  () =>
+    rewardsActivity.value?.type === 'lottery' &&
+    rewardsActivity.value?.config.lottery_mode === 'random_pool'
+)
+
+const displayedRewards = computed(() => {
+  if (!isRandomPoolRewards.value) {
+    return rewards.value
+  }
+  return [...rewards.value].sort((a, b) => b.amount - a.amount)
+})
+
+const getRewardPodiumRank = (rw: ActivityReward, idx: number): 1 | 2 | 3 | null => {
+  if (!rewardsActivity.value) {
+    return null
+  }
+  if (
+    rewardsActivity.value.type === 'lottery' &&
+    rewardsActivity.value.config.lottery_mode === 'fixed_amount'
+  ) {
+    return null
+  }
+  const rank = isRandomPoolRewards.value ? idx + 1 : rw.rank
+  if (rank === 1 || rank === 2 || rank === 3) {
+    return rank
+  }
+  return null
+}
+
+const getPodiumLabel = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return t('activity.detail.podiumGold')
+  }
+  if (rank === 2) {
+    return t('activity.detail.podiumSilver')
+  }
+  return t('activity.detail.podiumBronze')
+}
+
+const podiumBadgeClass = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return 'bg-amber-400 text-amber-950 shadow-sm dark:bg-amber-500 dark:text-amber-950'
+  }
+  if (rank === 2) {
+    return 'bg-slate-300 text-slate-900 shadow-sm dark:bg-slate-400 dark:text-slate-950'
+  }
+  return 'bg-orange-400 text-orange-950 shadow-sm dark:bg-orange-500 dark:text-orange-950'
+}
+
+const podiumTagClass = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+  }
+  if (rank === 2) {
+    return 'bg-slate-200 text-slate-700 dark:bg-slate-500/25 dark:text-slate-200'
+  }
+  return 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+}
+
+const podiumAmountClass = (rank: 1 | 2 | 3): string => {
+  if (rank === 1) {
+    return 'text-amber-600 dark:text-amber-400'
+  }
+  if (rank === 2) {
+    return 'text-slate-600 dark:text-slate-300'
+  }
+  return 'text-orange-600 dark:text-orange-400'
+}
+
+const getRewardRowClass = (rw: ActivityReward, idx: number): string => {
+  const rank = getRewardPodiumRank(rw, idx)
+  if (rank === 1) {
+    return 'bg-amber-50/70 dark:bg-amber-950/30'
+  }
+  if (rank === 2) {
+    return 'bg-slate-50/90 dark:bg-slate-800/40'
+  }
+  if (rank === 3) {
+    return 'bg-orange-50/60 dark:bg-orange-950/25'
+  }
+  return ''
+}
 
 const typeFilterOptions = computed(() => [
   { value: '', label: t('activity.types.all') },
@@ -743,6 +887,8 @@ const resetForm = () => {
   form.lottery_mode = 'random_pool'
   form.winner_count = 5
   form.total_amount = 100
+  form.fluctuation = 0.5
+  form.min_amount = 0.01
   form.fixed_amount = 20
   form.prize_tiers = defaultTiers()
   for (const key of Object.keys(discountMultiplierMap)) {
@@ -774,6 +920,12 @@ const openEditDialog = (act: Activity) => {
   }
   if (act.config.total_amount) {
     form.total_amount = act.config.total_amount
+  }
+  if (typeof act.config.fluctuation === 'number') {
+    form.fluctuation = act.config.fluctuation
+  }
+  if (typeof act.config.min_amount === 'number' && act.config.min_amount > 0) {
+    form.min_amount = act.config.min_amount
   }
   if (act.config.fixed_amount) {
     form.fixed_amount = act.config.fixed_amount
@@ -860,8 +1012,30 @@ const handleSave = async () => {
     if (form.type === 'lottery') {
       config.lottery_mode = form.lottery_mode
       if (form.lottery_mode === 'random_pool') {
+        const xInt = Math.round(form.fluctuation * 10000)
+        if (
+          !Number.isFinite(form.fluctuation) ||
+          form.fluctuation < 0 ||
+          form.fluctuation >= 1 ||
+          xInt >= 10000
+        ) {
+          appStore.showError(t('activity.admin.validationFluctuation'))
+          return
+        }
+        const minCents = Math.round(form.min_amount * 100)
+        const totalCents = Math.round(form.total_amount * 100)
+        if (
+          !Number.isFinite(form.min_amount) ||
+          minCents < 1 ||
+          minCents * form.winner_count > totalCents
+        ) {
+          appStore.showError(t('activity.admin.validationMinAmount'))
+          return
+        }
         config.winner_count = form.winner_count
         config.total_amount = form.total_amount
+        config.fluctuation = xInt / 10000
+        config.min_amount = minCents / 100
       } else if (form.lottery_mode === 'fixed_amount') {
         config.winner_count = form.winner_count
         config.fixed_amount = form.fixed_amount
